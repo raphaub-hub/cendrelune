@@ -36,13 +36,13 @@ export class Fx {
   }
   sparks(p: THREE.Vector3, dir: THREE.Vector3, n = 46, col = '#ffb050') {
     for (let i = 0; i < n; i++) this.glow.add(p, dir.clone().multiplyScalar(R(0, 5)).add(V(R(-4, 4), R(0, 6), R(-4, 4))), R(0.25, 0.9), R(0.07, 0.2), i % 4 ? col : '#fff2d0', R(3, 8), 13, 0.6);
-    this.glow.add(p, V(0, 0, 0), 0.14, 2.6, col, 3); this.flash.position.copy(p).y += 0.6; this.flash.color.set(col); this.flash.intensity = 60;
+    this.glow.add(p, V(0, 0, 0), 0.12, 1.5, col, 2); this.flash.position.copy(p).y += 0.6; this.flash.color.set(col); this.flash.intensity = 32;
   }
   shock(p: THREE.Vector3, col = '#ffc070') { this.ring.position.set(p.x, 0.07, p.z); (this.ring.material as THREE.MeshBasicMaterial).color.set(col); this.ringT = 0; }
   puff(p: THREE.Vector3, n = 10, col = '#8d8071') { for (let i = 0; i < n; i++) { const a = R(0, 6.28); this.dust.add(V(p.x, 0.15, p.z), V(Math.cos(a) * R(0.5, 2.4), R(0.2, 1), Math.sin(a) * R(0.5, 2.4)), R(0.5, 1.1), R(0.5, 1.2), col, 0.3, 0, 2.2); } }
   motes(p: THREE.Vector3, n: number, col: string, spread = 0.9) { for (let i = 0; i < n; i++) this.glow.add(V(p.x + R(-spread, spread), p.y + R(-0.2, 1), p.z + R(-spread, spread)), V(R(-0.2, 0.2), R(0.5, 1.6), R(-0.2, 0.2)), R(0.5, 1.3), R(0.05, 0.16), col, 3); }
   trail(p: THREE.Vector3, col: string, size = 0.5) { this.glow.add(p, V(R(-0.4, 0.4), R(-0.2, 0.5), R(-0.4, 0.4)), R(0.2, 0.5), size * R(0.4, 1), col, 2.4); }
-  ember() { this.glow.add(V(R(-12, 12), R(0, 1), R(-17, 17)), V(R(-0.3, 0.5), R(0.4, 1), R(-0.3, 0.3)), R(3, 6), R(0.05, 0.11), '#ff9a40', 3); }
+  ember() { this.glow.add(V(R(-12, 12), R(4, 9), R(-17, 17)), V(R(-0.4, 0.2), R(-0.6, -0.3), R(-0.2, 0.2)), R(5, 9), R(0.04, 0.09), '#8d939c', 0.5); this.glow.add(V(R(-12, 12), R(0, 1), R(-17, 17)), V(R(-0.3, 0.5), R(0.4, 1), R(-0.3, 0.3)), R(3, 6), R(0.05, 0.11), '#ff9a40', 3); }
   update(dt: number) {
     this.glow.update(dt); this.dust.update(dt); this.flash.intensity *= Math.exp(-dt * 9);
     this.ringT = Math.min(1, this.ringT + dt * 2.2); this.ring.scale.setScalar(0.3 + this.ringT * 3.4); (this.ring.material as THREE.MeshBasicMaterial).opacity = (1 - this.ringT) ** 2;

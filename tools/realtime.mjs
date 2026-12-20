@@ -8,7 +8,7 @@ await Promise.all(Array.from({ length: tabs }, async (_, n) => {
   const log = []; p.on('console', m => { if (['error', 'warning'].includes(m.type())) log.push(m.text().slice(0, 200)); }); p.on('pageerror', e => log.push(e.message));
   await p.goto(`http://localhost:${port}/?mesure`); await p.waitForSelector('#start:not([disabled])', { timeout: 30000 }); await p.click('#start');
   await p.evaluate(() => { window.f = []; let l = performance.now(); const k = t => { window.f.push(t - l); l = t; requestAnimationFrame(k); }; requestAnimationFrame(k); });
-  const pairs = [[0, 4], [2, 5], [6, 1], [1, 7]]; const end = Date.now() + secs * 1000; let i = 0;
+  const pairs = [[0, 5], [6, 1], [3, 7], [8, 2]]; const end = Date.now() + secs * 1000; let i = 0;
   while (Date.now() < end) {
     const st = await p.evaluate(() => ({ ...window.mesure(), f: window.f.splice(0) }));
     const s = st.f.sort((a, b) => a - b), med = s[s.length >> 1] ?? 0;

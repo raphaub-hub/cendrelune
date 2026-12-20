@@ -24,7 +24,7 @@ export class Post {
       void main(){ float d=dist(v); float k=smoothstep(range*.45,range*1.9,abs(d-focus));
         vec3 c=mix(texture2D(t,v).rgb,texture2D(soft,v).rgb,k); c+=texture2D(glow,v).rgb*.85;
         c=film(c*.92); float l=dot(c,vec3(.3,.59,.11));
-        c=mix(c,c*vec3(.86,.95,1.14),(1.-l)*.5); c=mix(c,c*vec3(1.07,1.,.9),l*.5); c=mix(vec3(l),c,1.12);
+        c=mix(c,c*vec3(.84,.97,1.08),(1.-l)*.6); c=mix(c,c*vec3(1.05,1.,.9),l*.5); c=mix(vec3(l),c,.9); c=mix(c,c*c*(3.-2.*c),.45);
         vec2 q=(v-.5)*vec2(min(asp,1.)*.6+.4,1.); c*=1.-smoothstep(.22,.78,length(q))*.72;
         c+=vec3(1.,.85,.6)*hit; c=pow(c,vec3(1./2.2)); c+=(h(v)-.5)*.022; gl_FragColor=vec4(c,1.); }`,
       { t: null, dt: null, soft: null, glow: null, near: 0.1, far: 300, focus: 30, range: 12, time: 0, hit: 0, asp: 1 });

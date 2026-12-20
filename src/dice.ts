@@ -32,8 +32,10 @@ export class Dice {
   geo = new RoundedBoxGeometry(SIZE, SIZE, SIZE, 4, 0.13);
   constructor(public scene: THREE.Scene) {
     const mk = (bg: string, edge: string, pip: string) => VALUES.map(v => new THREE.MeshStandardMaterial({ map: face(v, bg, edge, pip), roughness: 0.28, metalness: 0.05 }));
-    this.sets = [mk('#2c4f9e', '#142550', '#fbeccb'), mk('#a3202e', '#4c0c16', '#fbeccb')];
+    this.sets = [mk('#2b3442', '#11161e', '#d5dbe4'), mk('#b9a884', '#6f5d3f', '#3a0806')];
   }
+  /** Montre un dé de chaque couleur hors de vue, le temps de préparer leurs matières. */
+  warm() { this.clear(); for (const set of this.sets) { const m = new THREE.Mesh(this.geo, set); m.position.y = -4; m.frustumCulled = false; this.scene.add(m); this.meshes.push(m); } }
   clear() { for (const m of this.meshes) this.scene.remove(m); this.meshes = []; }
 
   /** Lance les dés vers `to`. Le résultat est déjà connu : le mouvement est construit pour finir dessus. */

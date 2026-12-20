@@ -25,14 +25,21 @@
   <section id="card" hidden>
     <div class="who"><h2></h2><span class="hp"></span></div>
     <p class="lore"></p>
-    <div class="paint"><span>Peinture</span><div class="pots"></div></div>
     <button id="attack" class="main">Attaquer</button>
   </section>
   <section id="intro">
     <h1>Cendrelune</h1>
-    <p>Les figurines attendent sur la table.</p>
+    <p>La nuit est tombée sur l’abbaye. Les morts, eux, se relèvent.</p>
     <button id="start" class="main" disabled>Préparation…</button>
+    <button id="showCredits" class="link">Crédits</button>
   </section>
+  <dialog id="credits" aria-labelledby="creditsTitle">
+    <h2 id="creditsTitle">Crédits</h2>
+    <p>Projet personnel, gratuit et sans but commercial. Les modèles ci-dessous ont été allégés, recolorés et réanimés pour le jeu. Merci à leurs auteurs.</p>
+    <ul></ul>
+    <p>Animations : Quaternius, Universal Animation Library (CC0). Matières du sol : Poly Haven (CC0). Police : Grenze Gotisch, Omnibus-Type (OFL).</p>
+    <form method="dialog"><button class="main">Fermer</button></form>
+  </dialog>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

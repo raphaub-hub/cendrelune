@@ -13,7 +13,7 @@ await p.tap('#start'); await p.waitForTimeout(2500); await p.screenshot({ path: 
 let ok = false;
 for (const [x, y] of [[168, 500], [170, 510], [160, 490], [93, 535], [265, 522], [220, 575]]) { await p.touchscreen.tap(x, y); await p.waitForTimeout(900); if (await p.isVisible('#card')) { ok = true; break; } if (await p.isVisible('#back')) { await p.tap('#back'); await p.waitForTimeout(1500); } }
 console.log('figurine choisie au doigt :', ok, await p.textContent('#card h2'));
-await p.tap('.pots button:nth-child(5)'); await p.waitForTimeout(1200); await p.screenshot({ path: out + '/live2.png' });
+await p.waitForTimeout(1200); await p.screenshot({ path: out + '/live2.png' });
 await p.tap('#attack'); await p.waitForTimeout(2200); await p.screenshot({ path: out + '/live3.png' });
 for (const [x, y] of [[210, 325], [140, 337], [185, 273], [270, 338], [110, 290], [280, 275]]) { await p.touchscreen.tap(x, y); await p.waitForTimeout(400); if ((await p.evaluate(() => window.mesure().etat)) === 'film') break; }
 console.log('attaque lancée au doigt :', (await p.evaluate(() => window.mesure().etat)) === 'film');

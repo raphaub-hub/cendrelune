@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { loadAll } from './models';
+import { loadAll, uploadTextures } from './models';
 import { World } from './world';
 import { Mini } from './mini';
-import { DEPLOY, PAINTS } from './units';
+import { DEPLOY } from './units';
 import { Rig } from './camera';
 import { Post } from './post';
 import { Fx } from './fx';
 import { Dice } from './dice';
 import { attack, TO_HIT, type Stage } from './battle';
 import { clock, updateClock, wait } from './clock';
+import credits from './credits.json';
 import { play, setMuted, sound, startAudio } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)!;
@@ -91,7 +92,7 @@ function select(m: Mini) {
   state = 'unit';
   m.awake = true;
   m.play(m.def.idle, { fade: 0 });
-  fx.motes(new THREE.Vector3(m.home.x, 0.4, m.home.z), 20, m.def.side ? '#ff7a45' : '#8fb4ff');
+  fx.motes(new THREE.Vector3(m.home.x, 0.4, m.home.z), 20, m.def.side ? '#ff4a22' : '#9fb8e0');
   play('tap');
   rig.zoomOn(m.home.x, m.home.z, 8, m.def.side ? -0.45 : Math.PI - 0.45);
   openView(m);
@@ -104,15 +105,6 @@ function select(m: Mini) {
   const lost = document.createElement('b');
   lost.textContent = '♥'.repeat(m.def.hp - m.hp);
   hp.append(lost);
-  const pots = $('#card .pots');
-  pots.replaceChildren(...PAINTS.map(([c, label]) => {
-    const b = document.createElement('button');
-    b.style.background = c;
-    b.ariaLabel = label;
-    b.ariaPressed = String(m.paint === c);
-    b.onclick = () => { m.paint = c; m.body.repaint(c); play('tap'); fx.motes(new THREE.Vector3(m.home.x, 0.8, m.home.z), 16, c); for (const o of pots.children) (o as HTMLElement).ariaPressed = String(o === b); };
-    return b;
-  }));
   $('#card').hidden = false;
   $('#back').hidden = false;
   hint('');
@@ -145,7 +137,7 @@ async function fight(t: Mini, forced?: number[]) {
   stage.fade(false);
   if (!foes(a).length) {
     play('win');
-    stage.banner('Victoire !', a.def.side ? 'Les os règnent sur la table' : 'La lune veille encore');
+    stage.banner('Victoire !', a.def.side ? 'Les morts tiennent la table' : 'Les vivants ont tenu. Pour cette nuit.');
     await wait(2.6);
     stage.banner('');
     hint('Touche ↺ pour remettre les figurines en place');
@@ -205,13 +197,22 @@ $('#back').onclick = () => { play('tap'); toTable(); };
 $('#reset').onclick = resetAll;
 $('#mute').onclick = () => { setMuted(!sound.muted); $('#mute').classList.toggle('off', sound.muted); };
 
+// --- Crédits : les licences des modèles demandent de nommer leurs auteurs
+$('#credits ul').append(...credits.map(c => {
+  const li = document.createElement('li'), a = document.createElement('a');
+  a.textContent = c.titre; a.href = c.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+  li.append(a, ` — ${c.auteur} (${c.licence})`);
+  return li;
+}));
+$('#showCredits').onclick = () => $<HTMLDialogElement>('#credits').showModal();
+
 // --- Boucle
 let emberT = 0;
 function advance(real: number) {
   const dt = updateClock(real);
   for (const m of minis) m.update(dt);
   fx.update(dt);
-  world.update(clock.time);
+  world.update(clock.time, rig.cam);
   if ((emberT += dt) > 0.16) { emberT = 0; fx.ember(); }
   if (state === 'intro') rig.yaw = Math.sin(clock.time * 0.12) * 0.5;
   rig.update(real);
@@ -249,13 +250,20 @@ function loop(now: number) {
 async function boot() {
   const start = $<HTMLButtonElement>('#start');
   resize();
-  await loadAll(k => { start.textContent = `Préparation… ${Math.round(k * 100)} %`; });
+  await loadAll(k => { start.textContent = `Préparation… ${Math.round(k * 85)} %`; });
   world = new World(scene, renderer);
   fx = new Fx(scene);
   dice = new Dice(scene);
   minis = DEPLOY.map(([k, x, z], i) => { const m = new Mini(k, x, z, i); scene.add(m.base, m.group); return m; });
   resize();
+  await uploadTextures(renderer, scene, k => { start.textContent = `Préparation… ${Math.round(85 + k * 15)} %`; });
+  // un premier rendu complet, caché par l'accueil, prépare les matières et les formes
+  dice.warm();
   rig.wholeTable();
+  rig.update(10);
+  await renderer.compileAsync(scene, rig.cam);
+  draw();
+  dice.clear();
   rig.zoomOn(0, 5, rig.portrait ? 19 : 15, 0);
   rig.pitch = 0.32;
   rig.update(10);
