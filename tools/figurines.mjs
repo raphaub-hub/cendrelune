@@ -2,7 +2,7 @@
 // Chaque modèle d'origine a son squelette et sa pose. On le remet bras en croix, puis on le relie aux articulations
 // de la bibliothèque d'animations (Quaternius, CC0) : toutes les figurines savent alors jouer toutes les actions.
 import fs from 'node:fs';
-import * as THREE from 'three';
+import * as THREE from 'three'; import { peindre, carte } from './peinture.mjs';
 import sharp from 'sharp';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
@@ -197,6 +197,15 @@ async function build(name, F) {
   const material = async (old) => {
     if (mats.has(old)) return mats.get(old);
     const o = F.mats?.find(([r]) => r.test(old?.getName() ?? ''))?.[1] ?? {}, nm = doc.createMaterial(old?.getName() ?? 'm').setRoughnessFactor(o.rough ?? old?.getRoughnessFactor() ?? 1).setMetallicFactor(o.metal ?? old?.getMetallicFactor() ?? 0).setDoubleSided(o.double ?? false);
+    const zones = Object.entries(F.peinture ?? {}).find(([r]) => new RegExp(r).test(old?.getName() ?? ''))?.[1];
+    if (zones && old?.getBaseColorTexture()) {
+      const n = old === main ? F.size ?? 1024 : 512, T = await peindre(old, n, zones, F, body ? carte(prims.filter(p => !p.held && p.mat === old)) : null), im = d => doc.createTexture().setMimeType('image/webp').setImage(d), t = im(T.orm);
+      nm.setBaseColorTexture(im(T.couleur)).setMetallicRoughnessTexture(t).setRoughnessFactor(1).setMetallicFactor(1); if (old.getMetallicRoughnessTexture() && old.getOcclusionTexture() === old.getMetallicRoughnessTexture()) nm.setOcclusionTexture(t);
+      if (old.getNormalTexture()) nm.setNormalTexture(im(await image(old.getNormalTexture(), n, s => s.removeAlpha(), 88))).setNormalScale(o.normal ?? 1.15);
+      if (T.feu) nm.setEmissiveTexture(im(T.feu)).setEmissiveFactor([1, 1, 1]); else if (old.getEmissiveTexture() && o.glow !== 0) nm.setEmissiveTexture(im(await image(old.getEmissiveTexture(), 256))).setEmissiveFactor([1, 1, 1]);
+      if (o.cut) nm.setAlphaMode('MASK').setAlphaCutoff(0.5);
+      mats.set(old, nm); return nm;
+    }
     const tex = async (t, size, fn, q) => doc.createTexture().setMimeType('image/webp').setImage(await image(t, size, fn, q));
     const size = o.size ?? (old === main ? F.size ?? 1024 : 512), adjust = o.grade ?? F.grade;
     if (old?.getBaseColorTexture()) nm.setBaseColorTexture(await tex(old.getBaseColorTexture(), size, adjust ? s => adjust(s) : null, 84));
@@ -207,7 +216,9 @@ async function build(name, F) {
     if (o.cut) nm.setAlphaMode('MASK').setAlphaCutoff(0.5);
     mats.set(old, nm); return nm;
   };
+  let body = true;
   const prim = async (p, skinned) => {
+    body = skinned;
     const a = (t, arr) => doc.createAccessor().setType(t).setArray(arr).setBuffer(buf);
     const q = doc.createPrimitive().setMaterial(await material(p.mat)).setAttribute('POSITION', a('VEC3', p.P)).setAttribute('NORMAL', a('VEC3', p.Q)).setAttribute('TEXCOORD_0', a('VEC2', p.uv)).setIndices(a('SCALAR', new Uint32Array(p.idx)));
     if (skinned) {
@@ -217,8 +228,8 @@ async function build(name, F) {
     }
     return q;
   };
-  const body = doc.createMesh(name); for (const p of prims) if (!p.held) body.addPrimitive(await prim(p, true));
-  bodyRoot.addChild(doc.createNode(name + '_corps').setMesh(body).setSkin(skin));
+  const corps = doc.createMesh(name); for (const p of prims) if (!p.held) corps.addPrimitive(await prim(p, true));
+  bodyRoot.addChild(doc.createNode(name + '_corps').setMesh(corps).setSkin(skin));
   // 8. Armes : centrées sur la poignée, lame vers +Y
   const gears = {};
   for (const [key, g] of Object.entries(F.gear ?? {})) {
@@ -286,7 +297,7 @@ export async function animations(keep) {
 const UE = { pelvis: 'hips', spine_01: 'spine1', spine_02: 'spine2', spine_03: 'chest', neck_01: 'neck', Head: 'head', ...Object.fromEntries(['l', 'r'].flatMap(s => [['clavicle', 'shoulder'], ['upperarm', 'arm'], ['lowerarm', 'fore'], ['hand', 'hand'], ['thigh', 'thigh'], ['calf', 'shin'], ['foot', 'foot'], ['ball', 'toe']].map(([a, b]) => [a + '_' + s, b + s.toUpperCase()]))) };
 for (const n of (await io.read(`${SRC}/a2.glb`)).getRoot().listNodes()) if (UE[n.getName()]) { const q = new THREE.Quaternion(); new THREE.Matrix4().fromArray(n.getWorldMatrix()).decompose(new THREE.Vector3(), q, new THREE.Vector3()); const a = q.angleTo(REF[UE[n.getName()]].q) * 57.3; if (a > 2) console.warn('repos différent', n.getName(), a.toFixed(0) + '°'); }
 export const KEEP = ['Idle_Loop', 'Sword_Idle', 'Sword_Attack', 'Sword_Regular_A', 'Sword_Regular_B', 'Sword_Regular_C', 'Sword_Regular_Combo', 'Sword_Block', 'Idle_Shield_Loop', 'Shield_OneShot', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Walk_Formal_Loop',
-  'Pistol_Aim_Neutral', 'Pistol_Idle_Loop', 'Pistol_Shoot', 'Pistol_Reload', 'Spell_Simple_Enter', 'Spell_Simple_Idle_Loop', 'Spell_Simple_Shoot', 'Spell_Simple_Exit', 'Hit_Chest', 'Hit_Head', 'Hit_Knockback', 'Death01',
+  'Sword_Regular_A_Rec', 'Sword_Regular_B_Rec', 'Sword_Dash_RM', 'Shield_Dash_RM', 'Idle_Shield_Break', 'Walk_Loop', 'Crouch_Idle_Loop', 'Melee_Hook', 'Melee_Hook_Rec', 'Pistol_Aim_Neutral', 'Pistol_Idle_Loop', 'Pistol_Shoot', 'Pistol_Reload', 'Spell_Simple_Enter', 'Spell_Simple_Idle_Loop', 'Spell_Simple_Shoot', 'Spell_Simple_Exit', 'Hit_Chest', 'Hit_Head', 'Hit_Knockback', 'Death01',
   'Zombie_Idle_Loop', 'Zombie_Scratch', 'Zombie_Walk_Fwd_Loop', 'TreeChopping_Loop', 'OverhandThrow', 'Idle_Lantern_Loop', 'Idle_Torch_Loop', 'Roll', 'LayToIdle', 'A_TPose'];
 if (!only.length || only.includes('anims')) await animations(Object.fromEntries(KEEP.map(k => [k, {}])));
 for (const [n, f] of Object.entries(FIGS)) if (!only.length || only.includes(n)) try { await build(n, f); } catch (e) { console.error('ÉCHEC', n, e.message, process.env.DEBUG ? e.stack : ''); }

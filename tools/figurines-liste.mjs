@@ -10,12 +10,28 @@ const bip = { hips: /Pelvis/, spine1: /Spine_/, spine2: /Spine1/, chest: /Spine2
 const pts = (c, f) => ({ ...c, ...sides(s => Object.fromEntries(Object.entries(f).map(([k, [x, y, z]]) => [k, [s === 'L' ? x : -x, y, z]]))) });
 const dark = (b, s, c = 1.08) => (i) => i.modulate({ brightness: b, saturation: s }).linear(c, 128 * (1 - c) * 0.6);
 
+// --- Peinture : bleu roi, or, blanc et pourpre pour les vivants ; os, violet, bronze et feu vert pour les morts
+const BLEU = '#173a9c', OR = '#d1932a', ACIER = '#a4abb8', BLANC = '#d9d0bb', POURPRE = '#980d20', CUIR = '#59341a', OS = '#cfb57c', VIOLET = '#4d1d94', BRONZE = '#a5642c', TURQUOISE = '#17756c', FEU = '#39ff8e', NOIR = '#24222e';
+const metal = (h, s, v, m) => m > 0.5, or = { c: OR, m: 1, r: 0.32 }, acier = { c: ACIER, m: 1, r: 0.36 };
+const PEINTURE = {
+  paladin: { '^paladin$': [{ si: metal, ...or }, { si: (h, s, v, m, y) => y < 0.5, c: NOIR, m: 0 }, { c: BLEU, m: 0, r: 0.75 }], cloth: [{ c: '#2450c4', m: 1, r: 0.42 }], weapons: [{ si: metal, c: '#dfe6f2', m: 1, r: 0.25 }, { c: POURPRE, m: 0, r: 0.6 }] },
+  soldat: { helmet: [{ si: metal, ...acier }, { c: CUIR, m: 0 }], body: [{ si: metal, ...acier }, { si: (h, s) => s > 0.28 && h < 60, c: CUIR, m: 0 }, { si: (h, s, v, m, y) => y < 0.46, c: NOIR, m: 0 }, { c: BLEU, m: 0, r: 0.8 }], weapons: [{ si: metal, ...acier }, { c: CUIR, m: 0 }], Crusader: [{ si: metal, ...or }, { si: (h, s) => s > 0.16, c: OR, m: 1, r: 0.35 }, { si: (h, s, v) => v > 0.45, c: BLEU, m: 0, r: 0.5 }, { c: CUIR, m: 0 }] },
+  cuirasse: { initialShading: [{ si: (h, s, v, m, y, x) => s > 0.5 && x > 0.2, c: CUIR, m: 0 }, { si: (h, s, v) => s > 0.5, c: POURPRE, m: 0, r: 0.75 }, { si: (h, s, v) => v > 0.5, c: OR, m: 1, r: 0.35 }, { si: (h, s, v) => v > 0.22, c: '#cfd2da', m: 0.9, r: 0.34 }, { c: BLEU, m: 0, r: 0.7 }], 'lezvie|hand_|^material$': [{ si: (h, s, v) => s > 0.2 && h < 50, c: OR, m: 1, r: 0.35 }, { si: (h, s, v) => v < 0.16, c: CUIR, m: 0 }, { c: ACIER, m: 1, r: 0.3 }] },
+  peste: { Default: [{ si: (h, s, v) => h > 62 && h < 110 && v > 0.55 && s > 0.45, c: '#ffc23a', m: 0, feu: 1 }, { si: (h, s, v) => h > 38 && h < 90 && s > 0.2 && v < 0.62, c: POURPRE, m: 0, r: 0.8 }, { si: (h) => h > 170 && h < 270, c: BLEU, m: 0, r: 0.7 }, { si: (h, s, v) => v > 0.5 && s < 0.5, c: BLANC, m: 0 }, { c: '#9a6630', m: 0.4, r: 0.5 }] },
+  masque: { plaguemask: [{ si: (h, s, v) => v < 0.06, c: NOIR, m: 0 }, { c: OR, m: 1, r: 0.4 }], cultistbody: [{ si: (h, s, v) => v > 0.2 || (s > 0.4 && v > 0.15), c: CUIR, m: 0, r: 0.75 }, { si: (h, s, v, m, y) => y < 0.36, c: NOIR, m: 0, r: 0.8 }, { c: BLEU, m: 0, r: 0.85 }], crosbow: [{ si: metal, ...acier }, { c: CUIR, m: 0 }] },
+  stele: { lambert1: [{ si: (h, s, v) => (h < 14 || h > 335) && s > 0.35, c: VIOLET, m: 0, r: 0.8 }, { si: (h, s, v) => h > 22 && h < 52 && s > 0.32 && v > 0.3, ...or }, { si: (h, s, v, m) => m > 0.6, c: '#6f7fa6', m: 1, r: 0.4 }, { si: (h, s, v) => v > 0.45, c: OS, m: 0 }, { si: (h, s, v) => h > 180 && h < 330, c: VIOLET, m: 0 }, { brut: true, gain: 1.2 }], lambert2: [{ si: (h, s, v) => (h < 16 || h > 335) && s > 0.45 && v < 0.5, c: FEU, m: 0, feu: 0.8, k: 1.4 }, { si: (h, s) => h > 18 && h < 55 && s > 0.25, ...or }, { c: '#8fa3c8', m: 1, r: 0.3 }] },
+  seigneur: { body: [{ si: metal, c: BRONZE, m: 1, r: 0.4 }, { si: (h, s, v, m, y) => y < 0.2, c: CUIR, m: 0 }, { c: '#2a1550', m: 0, r: 0.75 }], cloth: [{ c: VIOLET, m: 0, r: 0.85 }], helmet: [{ si: (h, s, v, m) => v < 0.1, c: FEU, m: 0, feu: 1 }, { c: OS, m: 0, r: 0.6, k: 1.2 }], sword: [{ si: metal, c: '#9fb4d8', m: 1, r: 0.28 }, { c: NOIR, m: 0 }] },
+  chevalier: { knight: [{ si: (h, s, v) => (h < 18 || h > 340) && s > 0.35, c: '#d2571c', m: 0.3, r: 0.8 }, { si: (h, s, v) => h > 22 && h < 60 && s > 0.3, c: BRONZE, m: 1, r: 0.45 }, { c: TURQUOISE, m: 0.8, r: 0.42 }] },
+  culte: { cultistbody: [{ si: (h, s, v) => v > 0.36 && s > 0.35, c: OR, m: 0.6, r: 0.5 }, { c: VIOLET, m: 0, r: 0.85 }], cultisthead: [{ c: '#b9c49a', m: 0, r: 0.6 }], Grimm: [{ si: (h, s, v) => h > 160 && h < 200 && v > 0.45, c: FEU, m: 0, feu: 0.9, k: 1.3 }, { c: '#55406e', m: 1, r: 0.4 }] },
+  squelette: { Skeleton: [{ si: (h, s, v) => v > 0.05, c: OS, m: 0, r: 0.65, k: 1.15 }, { c: '#1b140d', m: 0 }], '^01': [{ si: (h, s) => s > 0.4, c: BRONZE, m: 1, r: 0.4 }, { c: '#9fd8c0', m: 1, r: 0.3, feu: 0.12, lueur: FEU }], rig_posed: [{ si: (h, s, v, m) => m > 0.4, c: BRONZE, m: 1, r: 0.42 }, { c: VIOLET, m: 0, r: 0.8 }], lambert3: [{ c: VIOLET, m: 0, r: 0.75 }], 'lambert[12]': [{ c: BRONZE, m: 1, r: 0.42 }] },
+};
+
 export const FIGS = {
   // --- Les vivants
   paladin: { pose: 'bind', map: bum, fingers: bumFingers, drop: [/shortsword/, /scabbard/i], height: 2.42, gear: { epee: { from: /^bastardsword/, length: 1.75, grip: 0.11, flip: true } } },
   soldat: { pose: 'bind', map: bum, fingers: bumFingers, drop: [/pistol/i, /^knife/],
     gear: { epee: { file: 'paladin', pick: /^shortsword/, length: 1.3, grip: 0.11, flip: true }, bouclier: { file: 'bouclier', length: 1.05, grip: 0.5, bone: 'handL', hold: 'shield', at: [-0.05, 0.08, 0.02], turn: [0, 180, 180] } },
-    mats: [[/Crusader/, { color: [0.07, 0.085, 0.12, 1], grade: (i) => i.modulate({ saturation: 0.25 }) }]] },
+    mats: [[/Crusader/, {}]] },
   cuirasse: { file: 'fknight', height: 2.36, grade: dark(0.8, 0.95), rigidUnder: 0.3, sharp: 8,
     map: pts({ hips: [0, 112, -22], spine1: [0, 124, -22], spine2: [0, 136, -22], chest: [0, 149, -22], neck: [0, 171, -22], head: [0, 181, -20] },
       { shoulder: [5, 167, -22], arm: [18, 171, -23], fore: [31, 144, -25], hand: [43, 112, -20], thigh: [10, 113, -21], shin: [11.5, 62, -20], foot: [13.5, 11, -25], toe: [15, 4, -12] }),
@@ -39,3 +55,4 @@ export const FIGS = {
     gear: { lame: { file: 'gsword', length: 1.3, grip: 0.12, flip: true }, casque: { file: 'vhelm', axes: [[1, 0, 0], [0, 0, -1], [0, 1, 0]], length: 0.44, grip: 0.5, bone: 'head', hold: 'world', at: [0, 0.19, 0.03] },
       rondache: { file: 'vshield', length: 0.85, grip: 0.5, bone: 'handL', hold: 'shield', at: [-0.05, 0.08, 0.02], turn: [0, 180, 0] } } },
 };
+for (const [k, p] of Object.entries(PEINTURE)) FIGS[k].peinture = p;
