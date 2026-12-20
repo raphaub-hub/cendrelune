@@ -55,8 +55,25 @@ export async function loadAll(progress: (k: number) => void) {
     // les déplacements du bassin sont enregistrés pour une hanche à hauteur 1 : on les ramène à la taille de la figurine
     const hip = c.scene.getObjectByName('hips')!.position.y, clips: Record<string, THREE.AnimationClip> = {};
     for (const a of library) { const k = a.clone(); for (const t of k.tracks) if (t.name === 'hips.position') t.values = t.values.map(v => v * hip); clips[a.name] = k; }
+    kneeling(clips);
     chars[kinds[i]] = { scene: c.scene, clips };
   });
+}
+
+/** Accroupi pour viser : les jambes figées dans la pose accroupie, le haut du corps qui vise, tire ou recharge. */
+function kneeling(clips: Record<string, THREE.AnimationClip>) {
+  const legs = /^(hips|thigh|shin|foot|toe)/, pose = clips.Crouch_Idle_Loop;
+  if (!pose) return;
+  const when = 0;
+  const still = pose.tracks.filter(t => legs.test(t.name)).map(t => {
+    const n = t.getValueSize(); let i = 0;
+    while (i < t.times.length - 1 && t.times[i + 1] <= when) i++;
+    return new (t.constructor as typeof THREE.KeyframeTrack)(t.name, [0], Array.from(t.values.slice(i * n, i * n + n)));
+  });
+  for (const [name, from] of [['Kneel_Aim', 'Pistol_Idle_Loop'], ['Kneel_Shoot', 'Pistol_Shoot'], ['Kneel_Reload', 'Pistol_Reload']]) {
+    const c = clips[from];
+    if (c) clips[name] = new THREE.AnimationClip(name, c.duration, [...c.tracks.filter(t => !legs.test(t.name)).map(t => t.clone()), ...still.map(t => t.clone())]);
+  }
 }
 
 /** Envoie toutes les images à la puce graphique avant de jouer (aucun à-coup ensuite), puis libère leurs copies. */

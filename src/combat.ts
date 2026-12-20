@@ -53,7 +53,7 @@ export function throwDice(s: Stage, A: Squad, D: Squad, f: Fight) {
   return cast(s, groups, {
     title: f.hits ? `${some(f.hits, 'touche')}${miss ? ` et ${some(miss, 'parade')}` : ''} !` : 'Tout est paré !',
     sub: f.back.length ? `Riposte : ${f.backHits ? some(f.backHits, 'touche') : 'aucune touche'}` : undefined,
-help: `Chaque dé est un coup : ici il faut ${f.need} ou plus pour toucher.${f.why.ease.length ? ` ▲ Plus facile : ${f.why.ease.join(', ')}.` : ''}${f.why.hard.length ? ` ▼ Plus dur : ${f.why.hard.join(', ')}.` : ''}${f.why.dice.length ? ` Dés en plus : ${f.why.dice.join(', ')}.` : ''}${f.back.length ? ` L’ennemi riposte : lui a besoin de ${f.backNeed} ou plus.` : ' De loin, pas de riposte.'}`,
+help: `Chaque dé est un coup : ici il faut ${f.need} ou plus pour toucher.${f.why.ease.length ? ` ▲ Plus facile : ${f.why.ease.join(', ')}.` : ''}${f.why.hard.length ? ` ▼ Plus dur : ${f.why.hard.join(', ')}.` : ''}${f.dice.length > 1 ? ` ${f.dice.length} dés : ${f.why.base}${f.why.dice.length ? ', ' + f.why.dice.join(', ') : ''}.` : ''}${f.back.length ? ` Les ${f.back.length} dés de l’autre couleur sont la riposte de l’ennemi, en même temps : lui a besoin de ${f.backNeed} ou plus.` : ' De loin, pas de riposte.'}`,
   }, f.hits > 0);
 }
 export function mendDice(s: Stage, A: Squad, m: Mend) {
@@ -289,10 +289,23 @@ async function run(f: Fighter, to: THREE.Vector3, delay: number, time: number, c
   f.lookAt(face);
 }
 
+/** Le défenseur attend l'assaut : garde levée face à l'ennemi, il fait au plus quelques pas vers sa place, sans jamais tourner le dos. */
+async function brace(x: Fighter, to: THREE.Vector3, enemy: THREE.Vector3, time: number) {
+  await wait(time * 0.45 + R(0, 0.12));
+  const from = x.pos.clone(), len = from.distanceTo(to), d = to.clone().sub(from).normalize();
+  x.lookAt(enemy);
+  if (len > 0.4) {
+    const fwd = V(Math.sin(x.face), 0, Math.cos(x.face)).dot(d) > 0.5;
+    if (fwd) { x.lookAt(to); x.play('Jog_Fwd_Loop', { fade: 0.15, speed: 0.9 }); } else x.play('Walk_Loop', { fade: 0.15, speed: 1.2 });
+    await tween(time * 0.5, k => { x.pos.lerpVectors(from, to, ease(k)); if (!fwd) x.lookAt(enemy); });
+  } else await wait(time * 0.5);
+  x.lookAt(enemy);
+  x.guard(0.15);
+}
 /** Un duel complet, jusqu'à son dénouement. */
-async function duel(s: Stage, u: Duel, start: number, end: number) {
+async function duel(s: Stage, u: Duel, start: number, end: number, spare: (x: Fighter) => Fighter | undefined) {
   await wait(R(0, 0.12));
-  const foes = (x: Fighter) => standing(u.a.includes(x) ? u.d : u.a), fated = [...u.doomA, ...u.doomD];
+  const foes = (x: Fighter) => standing(u.a.includes(x) ? u.d : u.a), fated = [...u.doomD, ...u.doomA];
   let turnA = true;
   // premiers échanges : on se jauge, on pare
   const spar = async (limit: number, second = false) => {
@@ -319,16 +332,28 @@ async function duel(s: Stage, u: Duel, start: number, end: number) {
   for (const x of [...u.hurtA, ...u.hurtD]) { const l = foes(x).filter(y => !y.floored); await up(x); if (l.length) { const by = pick(l); x.steady = fated.length > 0; await strike(s, by, x, 'hurt'); if (x.floored) void wait(0.3).then(() => stalk(by, x)); } }
   const doomed = fated.slice();
   while (doomed.length) {
-    // on garde pour la fin les victimes dont on a encore besoin pour frapper
-    let i = doomed.findIndex(x => foes(x).some(y => !fated.includes(y)));
+    // on prend la première victime qu'on peut frapper sans laisser une autre victime sans adversaire
+    const killers = (y: Fighter, but?: Fighter) => foes(y).filter(z => z !== but);
+    let i = doomed.findIndex(x => killers(x).length && doomed.every(y => y === x || killers(y, x).length));
+    if (i < 0) i = doomed.findIndex(x => killers(x).length);
     if (i < 0) i = 0;
-    const x = doomed.splice(i, 1)[0], l = foes(x), by = l.find(y => !fated.includes(y)) ?? l[0];
-    if (!by) { die(s, x, turn(u.axis, R(0, 6))); continue; }
+    const x = doomed.splice(i, 1)[0], l = foes(x).filter(y => !y.floored);
+    let by: Fighter | undefined = l.find(y => !doomed.includes(y)) ?? l[0] ?? foes(x)[0];
+    if (!by) { // plus personne en face : un camarade d'un autre duel vient porter le coup
+      by = spare(x);
+      if (!by) { die(s, x, turn(u.axis, R(0, 6))); continue; }
+      by.busy++;
+      await run(by, at(x.pos, 0).addScaledVector(at(by.pos, 0).sub(at(x.pos, 0)).normalize(), by.def.reach * 0.95), 0, 0.7, 'Sprint_Loop', s, x.pos);
+      by.busy--;
+    }
     await up(x, by);
-    if (doomed.length === 1 && doomed[0] === by && foes(by).length === 1) { // ils se tuent l'un l'autre
-      doomed.pop();
+    if (doomed.includes(by) && killers(by).length === 1) { // ils se tuent l'un l'autre : le coup mortel, la riposte du mourant, puis il s'effondre
+      doomed.splice(doomed.indexOf(by), 1);
+      x.steady = true;
+      await strike(s, by, x, 'hurt');
       const k = at(by.pos, 0).sub(at(x.pos, 0)).normalize();
-      await Promise.all([strike(s, by, x, 'dead', true), wait(0.5).then(() => { play('touche'); s.fx.sparks(at(by.pos, 1.3), k, 16, '#ffb050', 0.6); die(s, by, k); })]);
+      await strike(s, x, by, 'dead', true);
+      die(s, x, k.negate());
     } else await strike(s, by, x, 'dead', doomed.length === 0);
   }
   if (standing(u.a).length && standing(u.d).length) { if (crowd) void spar(end, true); await spar(end); await up(...standing(u.a), ...standing(u.d)); }
@@ -361,6 +386,9 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   const dir = at(d0, 0).sub(at(a0, 0)).normalize(), across = turn(dir, Math.PI / 2), solo = all.length <= 3;
   const depth = 1.2 + Math.max(...fd.map(x => Math.abs(x.pos.clone().sub(d0).dot(dir)))), center = at(d0, 0).addScaledVector(dir, -Math.min(depth, 3.5));
   const { duels, cheer } = arrange(fa, fd, f, center, dir), place = new Map<Fighter, THREE.Vector3>();
+  // ceux qui attendent la charge ne reculent jamais : s'il le faut, toute la mêlée se fait un peu plus en avant
+  const retreat = Math.min(6, Math.max(0, ...duels.map(u => slots(u).get(u.d[0])!.clone().sub(u.d[0].pos).dot(dir) + 0.3)));
+  if (retreat > 0) { center.addScaledVector(dir, -retreat); for (const u of duels) u.c.addScaledVector(dir, -retreat); }
   for (const u of duels) for (const [k, v] of slots(u)) place.set(k, v);
   cheer.forEach((x, i) => place.set(x, center.clone().addScaledVector(dir, (fa.includes(x) ? -1 : 1) * 8).addScaledVector(across, (i - (cheer.length - 1) / 2) * 2)));
   const width = Math.max(5, ...[...place.values()].map(q => Math.abs(q.clone().sub(center).dot(across)) * 2));
@@ -380,22 +408,27 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   play('cor'); play('degaine', 1, 0.55);
   background('guerre', 0.55, 0.5);
   s.fx.motes(at(a0, 0.4), 20, A.side ? '#b06aff' : '#7fa4ff', spread);
-  await wait(solo ? 0.7 : 0.85);
+  // ceux d'en face lèvent boucliers et lames
+  for (const x of fd) void wait(R(0.15, 0.45)).then(() => { if (!x.busy) x.play(x.def.defend === 'shield' ? 'Idle_Shield_Loop' : x.def.defend === 'parry' ? 'Sword_Block' : 'Crouch_Idle_Loop', { fade: 0.2, speed: x.def.defend === 'parry' ? 0.35 : 1, once: x.def.defend === 'parry' }); });
+  await wait(0.35);
 
-  // la charge : les attaquants courent chacun vers leur adversaire, les défenseurs avancent d'un pas et se mettent en garde
-  const far = Math.max(...fa.map(x => x.pos.distanceTo(place.get(x)!))), dur = THREE.MathUtils.clamp(far / 8.4, 0.8, 2.2), back = turn(dir, Math.PI * 0.86), mid = a0.clone();
+  // la charge part dans ce plan-ci, puis la caméra la suit par-derrière
+  const far = Math.max(...fa.map(x => x.pos.distanceTo(place.get(x)!))), dur = THREE.MathUtils.clamp(far / 8.4, 0.9, 2.2) + 0.45, back = turn(dir, Math.PI * 0.86), mid = a0.clone();
+  const charge = Promise.all([
+    ...fa.map((x, i) => run(x, place.get(x)!, R(0, 0.18), dur, 'Sprint_Loop', s, place.get(foe(x))!, i < 3)),
+    ...fd.map(x => brace(x, place.get(x)!, place.get(foe(x))!, dur)),
+  ]);
+  await wait(0.5);
   s.rig.shot(at(a0, 4.2).addScaledVector(back, p ? 13.5 + spread : 9.5 + spread), at(a0, 1).addScaledVector(dir, 5), p ? 54 : 46, { cut: true, speed: 8, range: 16 });
   s.world.clear(s.rig.toPos, a0, 2);
   s.world.focusShadow((a0.x + center.x) / 2, (a0.z + center.z) / 2, Math.max(12, a0.distanceTo(center) / 2 + 9));
-  void tween(dur, k => {
-    mid.lerpVectors(a0, center, k);
+  const from = mean(fa);
+  void tween(dur - 0.5, k => {
+    mid.lerpVectors(from, center, k);
     s.rig.toPos.copy(at(mid, 4.2 - k)).addScaledVector(back, (p ? 13.5 : 9.5) + spread * (1 - k));
     s.rig.toLook.copy(at(mid, 1)).addScaledVector(dir, 5 * (1 - k));
   });
-  await Promise.all([
-    ...fa.map((x, i) => run(x, place.get(x)!, R(0, 0.22), dur, 'Sprint_Loop', s, place.get(foe(x))!, i < 3)),
-    ...fd.map(x => run(x, place.get(x)!, dur * 0.35 + R(0, 0.15), dur * 0.92, 'Jog_Fwd_Loop', s, place.get(foe(x))!).then(() => x.guard(0.15))),
-  ]);
+  await charge;
 
   // le choc
   s.world.focusShadow(center.x, center.z, Math.max(7, width / 2 + 3));
@@ -407,7 +440,8 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   s.fx.shock(center);
   for (const u of duels) s.fx.puff(u.c, 4);
   let over = false;
-  const fights = Promise.all(duels.map(u => duel(s, u, start, end))).then(() => { over = true; });
+  const spare = (x: Fighter) => (fa.includes(x) ? fd : fa).filter(y => !y.down && !y.floored && !duels.some(u => [...u.doomA, ...u.doomD].includes(y) && !y.down)).sort((p, q) => p.pos.distanceTo(x.pos) - q.pos.distanceTo(x.pos))[0];
+  const fights = Promise.all(duels.map(u => duel(s, u, start, end, spare))).then(() => { over = true; });
   for (const x of cheer) x.guard();
   const fov = p ? 52 : 42, sides = [Math.PI / 2, -Math.PI / 2, 2, -2, 1.2, -1.2];
   // en hauteur on filme la ligne de bataille depuis son extrémité, en largeur on la prend de trois quarts
@@ -474,17 +508,18 @@ async function outcome(s: Stage, A: Squad, D: Squad, f: Fight) {
   const chips = [toll(D, f.dead, f.lost)];
   if (!f.ranged) chips.push(toll(A, f.backDead, f.backLost));
   if (none) chips.length = 0;
-  await s.result({ title, chips, help: `Chaque touche enlève ${def(A).damage > 1 ? `${def(A).damage} points de vie` : 'un point de vie'}. Une figurine qui n’en a plus tombe, et l’adversaire marque ses points.${f.hurt || f.backHurt ? ' Une figurine blessée reste debout, mais affaiblie.' : ''}` }, 3.6);
+  await s.result({ title, chips, help: `Chaque touche enlève ${def(A).damage > 1 ? `${def(A).damage} points de vie` : 'un point de vie'}. Une figurine qui n’en a plus tombe, et l’adversaire marque ses points.${f.hurt || f.backHurt ? ' Une figurine blessée reste debout, mais affaiblie.' : ''}` }, 2.4);
 }
 
 // ---------------------------------------------------------------- 3. Tirs et sorts
 export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
   if (def(A).magic) return spell(s, A, D, f);
-  const fa = s.wake(A), fd = s.wake(D), all = [...fa, ...fd], u = def(A), p = s.rig.portrait, a0 = mean(fa), d0 = mean(fd), dir = at(d0, 0).sub(at(a0, 0)).normalize(), col = u.color ?? '#ffffff';
+  const ghost = !!A.side, fa = s.wake(A), fd = s.wake(D), all = [...fa, ...fd], u = def(A), p = s.rig.portrait, a0 = mean(fa), d0 = mean(fd), dir = at(d0, 0).sub(at(a0, 0)).normalize(), col = u.color ?? '#ffffff';
   const sa = Math.max(1.6, ...fa.map(x => x.pos.distanceTo(a0))), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
   s.world.clear(a0, a0, sa + 2);
   s.world.clear(d0, d0, sd + 2);
-  for (const x of fa) { x.lookAt(d0, true); x.guard(0); }
+  const kneel = new Set(ghost ? [] : fa.slice().sort((x, y) => y.pos.dot(dir) - x.pos.dot(dir)).slice(0, Math.ceil(fa.length / 2)));
+  for (const x of fa) { x.lookAt(d0, true); x.guard(0); if (kneel.has(x)) void wait(R(0.2, 0.5)).then(() => x.play('Kneel_Aim', { fade: 0.35 })); }
   for (const x of fd) { x.lookAt(a0, true); x.idle(0); }
   // en joue
   s.world.focusShadow(a0.x, a0.z, sa + 5);
@@ -500,7 +535,7 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
   const dead = fd.map(x => ({ x, k: x.pos.distanceTo(d0) + R(0, 1.5) })).sort((x, y) => x.k - y.k).map(q => q.x).slice(0, f.dead), hurt = fd.filter(x => !dead.includes(x)).slice(0, f.hurt), n = Math.max(fa.length, dead.length + hurt.length);
   const aims: [Fighter, Res][] = [...dead.map(x => [x, 'dead'] as [Fighter, Res]), ...hurt.map(x => [x, 'hurt'] as [Fighter, Res])];
   while (aims.length < n) { const l = fd.filter(x => !dead.includes(x)); aims.push([pick(l.length ? l : fd), 'parry']); }
-  const ghost = !!A.side, speed = ghost ? 24 : 30, release = ghost ? 0.42 : 0, flight = a0.distanceTo(d0) / speed;
+  const speed = ghost ? 24 : 30, release = ghost ? 0.42 : 0, flight = a0.distanceTo(d0) / speed;
   // ceux d'en face voient venir le coup : boucliers levés, ou têtes rentrées
   void wait(release + flight * 0.4).then(() => { for (const x of fd) if (!dead.includes(x)) void wait(R(0, 0.2)).then(() => x.play(x.def.defend === 'shield' ? 'Idle_Shield_Loop' : 'Crouch_Idle_Loop', { fade: 0.14 })); });
   const land = (x: Fighter, res: Res, d: THREE.Vector3) => {
@@ -508,7 +543,7 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
     if (x.down) return;
     if (res === 'parry') {
       x.knock(d, 0.2);
-      void wait(0.8).then(() => { if (!x.down && !x.busy) x.guard(0.35); });
+      void wait(0.9).then(() => { if (!x.down && !x.busy) x.guard(0.35); });
       if (x.def.defend === 'shield') { play('bouclier'); s.fx.sparks(c, d.clone().negate(), 9, '#ffd9a0', 0.4); } else s.fx.puff(at(x.pos, 0).addScaledVector(d, 1), 3);
       return;
     }
@@ -526,7 +561,8 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
     const shots = aims.map(async ([x, res], i) => {
       const by = fa[i % fa.length];
       await wait(R(0, 0.55) + Math.floor(i / fa.length) * 0.6);
-      by.play(ghost ? 'OverhandThrow' : 'Pistol_Shoot', { once: true, fade: 0.05, speed: ghost ? 1.1 : 1 });
+      by.play(ghost ? 'OverhandThrow' : kneel.has(by) ? 'Kneel_Shoot' : 'Pistol_Shoot', { once: true, fade: 0.05, speed: ghost ? 1.1 : 1 });
+      if (!ghost) by.knock(dir, -0.35); // le recul
       if (ghost) { // une lame spectrale naît dans la main avant de partir
         void tween(release, () => { s.fx.trail(by.body.bones.handR.getWorldPosition(V()), col, 0.4); });
         await wait(release);
@@ -536,11 +572,12 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
       s.world.scene.add(b);
       const way = e.clone().sub(o).normalize(), axis = V(way.z, 0, -way.x).normalize();
       b.quaternion.setFromUnitVectors(V(0, 1, 0), way);
-      await tween(o.distanceTo(e) / speed, k => { b.position.lerpVectors(o, e, k); b.position.y += Math.sin(k * Math.PI) * 0.9; if (ghost) { b.quaternion.setFromAxisAngle(axis, k * flight * 16 + i); for (let n = 0; n < 2; n++) s.fx.trail(b.position, col, 0.34); } else if (Math.random() < 0.5) s.fx.trail(b.position, col, 0.12); });
+      let braced = false; const trip = o.distanceTo(e) / speed;
+    await tween(trip, k => { if (!braced && k > 1 - 0.25 / trip) { braced = true; if (res === 'parry' && !x.busy && !x.floored && !x.down) defend(x, by, d); } b.position.lerpVectors(o, e, k); b.position.y += Math.sin(k * Math.PI) * 0.9; if (ghost) { b.quaternion.setFromAxisAngle(axis, k * flight * 16 + i); for (let n = 0; n < 2; n++) s.fx.trail(b.position, col, 0.34); } else if (Math.random() < 0.5) s.fx.trail(b.position, col, 0.12); });
       s.world.scene.remove(b);
       land(x, res, d);
       await wait(0.3);
-      by.guard(0.3);
+      if (ghost) by.guard(0.3); else by.play(kneel.has(by) ? 'Kneel_Reload' : 'Pistol_Reload', { once: true, fade: 0.25 }); // on recharge
     });
     await wait(0.35 + release + flight * 0.45);
     cutTo();
@@ -647,6 +684,7 @@ export async function spell(s: Stage, A: Squad, D: Squad, f: Fight) {
     void s.magic.wave(g, res === 'parry' ? 2 : 3.6, col, 0.7);
     play(fire ? 'feu' : 'spectre', res === 'parry' ? 0.55 : 1);
     if (res === 'parry') { // l'orbe éclate sur le bouclier, ou à côté
+      void wait(0.9).then(() => { if (!x.down && !x.busy && !x.floored) x.guard(0.35); });
       s.fx.sparks(at(g, 1.5), V(0, 1, 0), 22, col, 0.6);
       if (x.def.defend === 'shield') play('bouclier');
       x.knock(d, 0.3);
@@ -666,8 +704,9 @@ export async function spell(s: Stage, A: Squad, D: Squad, f: Fight) {
     const a = orb.mesh.position.clone(), [x, res] = aims[i], lane = side.clone().multiplyScalar(((i % 2) * 2 - 1) * (1.2 + i * 0.5));
     await wait(i * gap);
     const from = a.clone();
-    let old = from.clone();
+    let old = from.clone(), braced = false;
     await tween(flight, k => {
+      if (!braced && k > 1 - 0.3 / flight) { braced = true; if (res === 'parry' && !x.busy && !x.floored && !x.down) defend(x, by, dir); }
       const to = at(x.pos, fire ? 0.6 : 1.1), e = k * k * 0.35 + k * 0.65;
       // le feu monte haut puis s'abat ; les âmes serpentent au ras du sol
       const q = fire ? arc(from, to, 8 + i * 0.5, lane, e) : from.clone().lerp(to, e).addScaledVector(side, Math.sin(e * Math.PI * 3 + i * 2) * 1.7 * Math.sin(e * Math.PI)).setY(THREE.MathUtils.lerp(from.y, to.y, e) - Math.sin(e * Math.PI) * 1.2 + Math.sin(e * 14 + i) * 0.25);
@@ -787,7 +826,7 @@ export async function healing(s: Stage, A: Squad, D: Squad, m: Mend) {
   await wait(raised.length ? 1.9 : 1.3);
   for (const x of raised) x.idle(0.4);
   if (!m.given) for (const x of orbs) s.magic.remove(x);
-  await s.result({ title: m.raised ? 'Debout !' : m.given ? 'Soulagés' : 'Sans effet', chips: m.given ? [{ side: A.side, text: D.size > 1 && m.raised ? `${some(m.raised, 'relevé')}` : `+${m.given} ♥` }] : [], help: 'Un mage soigne ou attaque, mais pas les deux dans le même tour. Les figurines relevées ne comptent plus dans les points de l’adversaire.' }, 3);
+  await s.result({ title: m.raised ? 'Debout !' : m.given ? 'Soulagés' : 'Sans effet', chips: m.given ? [{ side: A.side, text: D.size > 1 && m.raised ? `${some(m.raised, 'relevé')}` : `+${m.given} ♥` }] : [], help: 'Un mage soigne ou attaque, mais pas les deux dans le même tour. Les figurines relevées ne comptent plus dans les points de l’adversaire.' }, 2.2);
 }
 
 // ---------------------------------------------------------------- 5. La marche

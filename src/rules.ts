@@ -4,10 +4,10 @@ import { DEPLOY, FAMILIES, UNITS, type Kind, type Side } from './units';
 export const BOARD = { w: 75, d: 100 }, TURNS = 5, CHARGE = 13, STEP = 2.35;
 /** La place de l'Ange : qui y a le plus de figurines à la fin de son tour marque des points. */
 export const SHRINE = { r: 11, points: 25 };
-export interface Squad { id: number; kind: Kind; side: Side; hp: number[]; size: number; x: number; z: number; face: number; moved: boolean; acted: boolean; /** tient la position jusqu'à son prochain tour */ hold?: boolean }
-export interface Game { turn: number; side: Side; squads: Squad[]; over?: Side | 2; /** points gagnés à la place de l'Ange */ held: [number, number] }
+export interface Squad { id: number; kind: Kind; side: Side; hp: number[]; size: number; x: number; z: number; face: number; moved: boolean; acted: boolean; /** place de chaque figurine par rapport au centre, quand le décor a déformé les rangs */ spots?: [number, number][]; /** tient la position jusqu'à son prochain tour */ hold?: boolean }
+export interface Game { turn: number; side: Side; squads: Squad[]; over?: Side | 2; /** armée qui a joué en premier */ first: Side; /** points gagnés à la place de l'Ange */ held: [number, number] }
 export interface Disc { x: number; z: number; r: number }
-export interface Fight { ranged: boolean; dice: number[]; need: number; hits: number; back: number[]; backNeed: number; backHits: number; /** figurines perdues et blessées sans mourir, de chaque côté */ dead: number; hurt: number; backDead: number; backHurt: number; /** points de vie perdus */ lost: number; backLost: number; /** ce qui a aidé ou gêné l'attaque */ why: { dice: string[]; ease: string[]; hard: string[] } }
+export interface Fight { ranged: boolean; dice: number[]; need: number; hits: number; back: number[]; backNeed: number; backHits: number; /** figurines perdues et blessées sans mourir, de chaque côté */ dead: number; hurt: number; backDead: number; backHurt: number; /** points de vie perdus */ lost: number; backLost: number; /** ce qui a aidé ou gêné l'attaque */ why: { base: string; dice: string[]; ease: string[]; hard: string[] } }
 export interface Mend { dice: number[]; need: number; hits: number; /** figurines remises debout, et points de vie rendus en tout */ raised: number; given: number }
 
 export const def = (s: Squad) => UNITS[s.kind];
@@ -22,38 +22,75 @@ export function formation(n: number): [number, number][] {
 }
 export const radius = (n: number) => (n === 1 ? 1.2 : Math.max(...formation(n).map(([a, b]) => Math.hypot(a, b))) + 1.1);
 export function place(s: Squad, i: number, n = s.hp.length) {
+  if (s.spots?.length === n) return { x: s.x + s.spots[i][0], z: s.z + s.spots[i][1] };
   const [r, b] = formation(n)[i], c = Math.cos(s.face), k = Math.sin(s.face);
   return { x: s.x - r * c - b * k, z: s.z + r * k - b * c };
 }
+/** Le pion le plus avancé : celui du premier rang le plus proche du milieu. */
+export function leader(n: number) {
+  const f = formation(n), front = Math.min(...f.map(p => p[1]));
+  return f.reduce((b, p, i) => (p[1] === front && (f[b][1] !== front || Math.abs(p[0]) < Math.abs(f[b][0])) ? i : b), 0);
+}
+export const ahead = (n: number) => -formation(n)[leader(n)][1];
 export const gap = (a: Squad, b: Squad) => Math.hypot(a.x - b.x, a.z - b.z) - radius(a.hp.length) - radius(b.hp.length);
 
-/** Point le plus proche de (x, z) où l'escouade tient vraiment ; null si c'est impossible. */
+/** Écart permis à une figurine pour contourner le décor, et distance maximale à sa plus proche voisine. */
+const SLACK = 2.4, BOND = 3.6;
+/**
+ * Comme sur une vraie table : chaque figurine prend sa place dans les rangs ; si une tombe ou un mur la gêne, elle se décale un peu,
+ * sans s'éloigner de ses camarades. Rend la place de chacune, ou null si l'escouade ne tient pas là.
+ */
+function fitAt(s: Squad, px: number, pz: number, face: number, near: Disc[], crowd: { x: number; z: number }[]): [number, number][] | null {
+  const n = s.hp.length, t: Squad = { ...s, x: px, z: pz, face, spots: undefined };
+  const put: { x: number; z: number }[] = [];
+  const open = (x: number, z: number) => Math.abs(x) < BOARD.w / 2 - 1 && Math.abs(z) < BOARD.d / 2 - 1 && !near.some(w => Math.hypot(x - w.x, z - w.z) < w.r + 0.55) && !put.some(p => Math.hypot(x - p.x, z - p.z) < 1.95) && !crowd.some(p => Math.hypot(x - p.x, z - p.z) < 2.6);
+  const l = leader(n), order = s.hp.map((_, i) => i).sort((a, b) => (a === l ? -1 : b === l ? 1 : 0) || Math.hypot(place(t, a).x - place(t, l).x, place(t, a).z - place(t, l).z) - Math.hypot(place(t, b).x - place(t, l).x, place(t, b).z - place(t, l).z));
+  const out: [number, number][] = Array(n);
+  for (const i of order) {
+    const q = place(t, i); let ok = false;
+    for (let ring = 0; ring <= SLACK / 0.4 && !ok; ring++) for (let k = 0, m = ring ? ring * 6 : 1; k < m && !ok; k++) {
+      const a = k / m * Math.PI * 2 + ring, x = q.x + Math.sin(a) * ring * 0.4, z = q.z + Math.cos(a) * ring * 0.4;
+      if (open(x, z)) { put.push({ x, z }); out[i] = [x - px, z - pz]; ok = true; }
+    }
+    if (!ok) return null;
+  }
+  // personne ne reste isolé
+  if (n > 1 && put.some(p => !put.some(o => o !== p && Math.hypot(o.x - p.x, o.z - p.z) < BOND))) return null;
+  return out;
+}
+/** Point le plus proche de (x, z) où l'escouade tient vraiment, avec la place de chaque figurine ; null si c'est impossible. */
 export function settle(g: Game, s: Squad, x: number, z: number, walls: Disc[], max = def(s).move, face?: number) {
-  const r = radius(s.hp.length), others = g.squads.filter(o => o !== s && alive(o)).map(o => ({ x: o.x, z: o.z, r: radius(o.hp.length) + 0.3 + r }));
-  const free = (px: number, pz: number) => {
-    if (others.some(o => Math.hypot(px - o.x, pz - o.z) < o.r)) return false;
-    // les obstacles se jugent figurine par figurine : une escouade peut encadrer une tombe
-    const t = { ...s, x: px, z: pz, face: face ?? (Math.hypot(px - s.x, pz - s.z) > 0.6 ? Math.atan2(px - s.x, pz - s.z) : s.face) };
-    return s.hp.every((_, i) => { const p = place(t, i); return Math.abs(p.x) < BOARD.w / 2 - 1 && Math.abs(p.z) < BOARD.d / 2 - 1 && !walls.some(w => Math.hypot(p.x - w.x, p.z - w.z) < w.r + 0.55); });
-  };
   const d = Math.hypot(x - s.x, z - s.z);
   if (d > max) { x = s.x + (x - s.x) * max / d; z = s.z + (z - s.z) * max / d; }
   // on s'éloigne en cercles du point demandé jusqu'à la première place libre
-  for (let ring = 0; ring <= 24; ring++) for (let k = 0, n = ring ? ring * 6 : 1; k < n; k++) {
-    const a = k / n * Math.PI * 2, px = x + Math.sin(a) * ring * 0.4, pz = z + Math.cos(a) * ring * 0.4;
-    if (Math.hypot(px - s.x, pz - s.z) <= max + 0.05 && free(px, pz)) return { x: px, z: pz };
+  // le décor et les figurines du voisinage, une fois pour toutes
+  const r = radius(s.hp.length), zone = r + SLACK + 12, near = walls.filter(w => Math.hypot(w.x - x, w.z - z) < w.r + zone), crowd: { x: number; z: number }[] = [], others: Disc[] = [];
+  for (const o of g.squads) if (o.id !== s.id && alive(o) && Math.hypot(o.x - x, o.z - z) < radius(o.hp.length) + zone) { o.hp.forEach((_, i) => crowd.push(place(o, i))); others.push({ x: o.x, z: o.z, r: radius(o.hp.length) + r - 1.2 }); }
+  for (let ring = 0; ring <= 20; ring++) for (let k = 0, n = ring ? ring * 6 : 1; k < n; k++) {
+    const a = k / n * Math.PI * 2, px = x + Math.sin(a) * ring * 0.5, pz = z + Math.cos(a) * ring * 0.5;
+    if (Math.hypot(px - s.x, pz - s.z) > max + 0.05 || others.some(o => Math.hypot(px - o.x, pz - o.z) < o.r)) continue;
+    const f = face ?? (Math.hypot(px - s.x, pz - s.z) > 0.6 ? Math.atan2(px - s.x, pz - s.z) : s.face), spots = fitAt(s, px, pz, f, near, crowd);
+    if (spots) return { x: px, z: pz, face: f, spots };
   }
   return null;
 }
+/** Après des pertes ou des renforts, l'escouade resserre ses rangs sur place. */
+export function regroup(g: Game, s: Squad) {
+  if (!alive(s)) return;
+  s.spots = undefined;
+  const p = settle(g, s, s.x, s.z, relief, 6, s.face);
+  if (p) Object.assign(s, p);
+}
 
-export function newGame(walls: Disc[]): Game {
-  const g: Game = { turn: 1, side: 0, squads: [], held: [0, 0] };
+export function newGame(walls: Disc[], first: Side = 0): Game {
+  const g: Game = { turn: 1, side: first, first, squads: [], held: [0, 0] };
   relief = walls;
   DEPLOY.forEach(([kind, n, x, z], id) => {
     const u = UNITS[kind], s: Squad = { id, kind, side: u.side, hp: Array(n).fill(u.hp), size: n, x, z, face: u.side ? 0 : Math.PI, moved: false, acted: false };
     g.squads.push(s);
+    relief = walls;
     const p = settle(g, s, x, z, walls, 12, s.face);
-    if (p) { s.x = p.x; s.z = p.z; }
+    if (p) Object.assign(s, p);
   });
   return g;
 }
@@ -80,14 +117,15 @@ export const diceOf = (s: Squad) => Math.min(12, s.hp.length * def(s).dice);
 export function odds(g: Game, a: Squad, b: Squad) {
   const ranged = isRanged(a, b), e = edge(a, b), dice: string[] = [], ease: string[] = [], hard: string[] = [];
   let n = diceOf(a), need = 4 + def(b).armour - def(a).force - e;
-  if (led(g, a)) { n += 2; dice.push('un héros mène l’attaque'); }
-  if (!ranged && swarming(g, a, b)) { n += 3; dice.push('l’ennemi est submergé'); }
+  const base = `${a.hp.length > 1 ? `${a.hp.length} figurines × ${def(a).dice} dés` : `${def(a).dice} dés`}`;
+  if (led(g, a)) { const k = Math.min(2, a.hp.length); n += k; dice.push(`+${k} : un héros mène l’attaque`); }
+  if (!ranged && swarming(g, a, b)) { const k = Math.min(3, a.hp.length); n += k; dice.push(`+${k} : l’ennemi est submergé`); }
   if (e > 0) ease.push(`${FAMILIES[def(a).family].many} bat ${FAMILIES[def(b).family].many}`.replace(/^(les .*) bat/, '$1 battent'));
   if (e < 0) hard.push(`${FAMILIES[def(a).family].many} craint ${FAMILIES[def(b).family].many}`.replace(/^(les .*) craint/, '$1 craignent'));
   if (ranged && def(a).family === 'tir' && !a.moved) { need--; ease.push('ils ont pris le temps de viser'); }
   if (ranged && covered(b)) { need++; hard.push('la cible est à couvert'); }
   if (b.hold) { need++; hard.push('la cible tient la position'); }
-  return { ranged, n, need: clamp(need, 2, 6), dice, ease, hard };
+  return { ranged, n, base, need: clamp(need, 2, 6), dice, ease, hard };
 }
 /** Riposte au corps à corps : un peu plus de la moitié des dés, tous si l'unité tient la position. */
 const reply = (a: Squad, b: Squad) => ({ n: b.hold ? diceOf(b) : Math.ceil(diceOf(b) * 0.6), need: clamp(4 + def(a).armour - def(b).force - edge(b, a), 2, 6) });
@@ -136,7 +174,7 @@ export function hold(s: Squad) { s.hold = s.moved = s.acted = true; }
 export function endTurn(g: Game) {
   const scored = holder(g) === g.side;
   if (scored) g.held[g.side] += SHRINE.points;
-  if (g.side === 1) g.turn++;
+  if (g.side !== g.first) g.turn++;
   g.side = (1 - g.side) as Side;
   for (const s of g.squads) { s.moved = s.acted = false; if (s.side === g.side) s.hold = false; }
   checkOver(g);
