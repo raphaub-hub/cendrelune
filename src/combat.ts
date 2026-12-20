@@ -287,6 +287,7 @@ async function run(f: Fighter, to: THREE.Vector3, delay: number, time: number, c
     if (k * dur > n * 0.3) { n++; if (loud) { play('pas', 1.5); s.fx.puff(f.pos, 1); } }
   });
   f.lookAt(face);
+  if (f.clip === clip && !f.down && !f.floored) f.guard(0.2);
 }
 
 /** Le défenseur attend l'assaut : garde levée face à l'ennemi, il fait au plus quelques pas vers sa place, sans jamais tourner le dos. */

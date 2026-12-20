@@ -310,6 +310,15 @@ export class World {
     for (const s of this.scenery) if (hit(s)) s.o.visible = false;
     for (const i of this.items) if ((i.name !== 'crane' || w > 2.5) && hit(i)) this.setItem(i, false);
   }
+  /** Pendant les scènes : aucun élément du décor ne reste collé à l'objectif, où il remplirait l'écran d'un grand flou. */
+  guard(cam: THREE.Camera) {
+    const p = cam.position, d = cam.getWorldDirection(new THREE.Vector3()), dx = d.x * 3, dz = d.z * 3, l = dx * dx + dz * dz || 1;
+    const hit = (s: { x: number; z: number; r: number }) => { const k = Math.min(1, Math.max(0, ((s.x - p.x) * dx + (s.z - p.z) * dz) / l)); return Math.hypot(s.x - p.x - dx * k, s.z - p.z - dz * k) < 1.3 + s.r * 0.85; };
+    let changed = false;
+    for (const s of this.scenery) if (s.o.visible && hit(s)) { s.o.visible = false; changed = true; }
+    for (const i of this.items) if (i.on && i.name !== 'crane' && hit(i)) { this.setItem(i, false); changed = true; }
+    if (changed) this.dirty = true;
+  }
   showAll() { this.dirty = true; for (const s of this.scenery) s.o.visible = true; for (const i of this.items) this.setItem(i, true); }
 
   update(t: number, cam: THREE.Camera, focus: THREE.Vector3) {

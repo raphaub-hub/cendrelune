@@ -244,7 +244,7 @@ function advise(s: Squad) {
   if (s.acted) return rest('Cette unité a fini son tour');
   const t = targets(game, s).length, c = mendable(game, s).length;
   if (c) return hint(t ? 'Touche un allié en vert pour le soigner, ou un ennemi en rouge' : 'Touche un allié en vert pour le soigner');
-  if (t) return hint(s.moved ? 'Touche un ennemi en rouge pour l’attaquer' : 'Touche le sol pour avancer, ou un ennemi en rouge');
+  if (t) return hint(s.moved ? canHold(s) ? 'Touche un ennemi en rouge, ou tiens la position' : 'Touche un ennemi en rouge pour l’attaquer' : 'Touche le sol pour avancer, ou un ennemi en rouge');
   if (s.moved) return canHold(s) ? hint('Personne à portée : tu peux tenir la position') : rest('Personne à portée');
   hint('Touche le sol dans le cercle');
 }
@@ -312,7 +312,11 @@ function touch(s: Squad) {
     if (patient === s) { void care(chosen, s); return; }
     patient = s;
     play('choix');
-    hint(`Touche encore ${s.size === 1 ? 'ce héros' : 'cette escouade'} pour soigner`);
+    // ce que le soin peut rendre au mieux : chaque dé de 4 ou plus rend 1 ♥ à un blessé, ou relève une figurine tombée
+    const n = def(chosen).heal!, full = def(s).hp, wounds = s.hp.reduce((k, v) => k + full - v, 0), fallen = s.size - s.hp.length;
+    const raise = Math.min(fallen, Math.max(0, n - wounds)), mend = Math.min(n, wounds);
+    const best = s.size === 1 ? `jusqu’à ${mend} ♥` : [raise ? `jusqu’à ${raise} ${raise > 1 ? 'figurines relevées' : 'figurine relevée'}` : '', mend ? `${raise ? '' : 'jusqu’à '}${mend} ♥ soignés` : ''].filter(Boolean).join(' et ');
+    hint(`${best} (${n} dés, 4 ou plus) · touche encore pour soigner`);
     markGround();
     return;
   }
@@ -675,6 +679,7 @@ function advance(real: number) {
   if ((emberT += dt) > 0.12) { emberT = 0; fx.ember(rig.looking, Math.min(36, rig.focusDistance)); }
   if (state === 'intro') rig.yaw = Math.PI - 0.3 + Math.sin(clock.time * 0.15) * 0.3;
   rig.update(real);
+  if (state === 'film') world.guard(rig.cam);
   world.update(clock.time, rig.cam, rig.looking);
   hitFlash *= Math.exp(-real * 11);
   for (const m of [reach, shrine, ...aims, ...ghosts]) (m.material as THREE.ShaderMaterial).uniforms.t.value = clock.time;
