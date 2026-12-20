@@ -111,7 +111,8 @@ export function covered(s: Squad) {
   return s.hp.filter((_, i) => { const p = place(s, i); return relief.some(w => Math.hypot(p.x - w.x, p.z - w.z) < w.r + 1.7); }).length * 2 >= s.hp.length;
 }
 export const led = (g: Game, s: Squad) => g.squads.some(o => o !== s && o.side === s.side && alive(o) && def(o).family === 'heros' && gap(o, s) < 8);
-const swarming = (g: Game, a: Squad, b: Squad) => def(a).family === 'troupe' && g.squads.some(o => o.id !== a.id && o.side === a.side && alive(o) && gap(o, b) < 3);
+/** La troupe submerge l'ennemi quand elle est au moins trois fois plus nombreuse. */
+const swarming = (_g: Game, a: Squad, b: Squad) => def(a).family === 'troupe' && a.hp.length >= 3 * b.hp.length;
 export const diceOf = (s: Squad) => Math.min(12, s.hp.length * def(s).dice);
 /** Combien de dés, quel score pour toucher, et pourquoi. */
 export function odds(g: Game, a: Squad, b: Squad) {
@@ -119,7 +120,7 @@ export function odds(g: Game, a: Squad, b: Squad) {
   let n = diceOf(a), need = 4 + def(b).armour - def(a).force - e;
   const base = `${a.hp.length > 1 ? `${a.hp.length} figurines × ${def(a).dice} dés` : `${def(a).dice} dés`}`;
   if (led(g, a)) { const k = Math.min(2, a.hp.length); n += k; dice.push(`+${k} : un héros mène l’attaque`); }
-  if (!ranged && swarming(g, a, b)) { const k = Math.min(3, a.hp.length); n += k; dice.push(`+${k} : l’ennemi est submergé`); }
+  if (!ranged && swarming(g, a, b)) { const k = Math.min(3, a.hp.length); n += k; dice.push(`+${k} : trois fois plus nombreux, ils submergent l’ennemi`); }
   if (e > 0) ease.push(`${FAMILIES[def(a).family].many} bat ${FAMILIES[def(b).family].many}`.replace(/^(les .*) bat/, '$1 battent'));
   if (e < 0) hard.push(`${FAMILIES[def(a).family].many} craint ${FAMILIES[def(b).family].many}`.replace(/^(les .*) craint/, '$1 craignent'));
   if (ranged && def(a).family === 'tir' && !a.moved) { need--; ease.push('ils ont pris le temps de viser'); }

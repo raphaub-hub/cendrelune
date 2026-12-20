@@ -6,7 +6,7 @@ export type Blow = [string, number, number?];
 export type Family = 'heros' | 'troupe' | 'lourd' | 'tir' | 'magie';
 /** Cinq familles en boucle : chacune en domine une et en craint une autre. Et chacune a un seul talent. */
 export const FAMILIES: Record<Family, { name: string; many: string; beats: Family; skill: string; text: string }> = {
-  troupe: { name: 'Troupe', many: 'la troupe', beats: 'heros', skill: 'Submerger', text: '3 dés de plus si une autre unité alliée touche déjà la cible.' },
+  troupe: { name: 'Troupe', many: 'la troupe', beats: 'heros', skill: 'Submerger', text: '3 dés de plus en corps à corps contre un ennemi au moins trois fois moins nombreux.' },
   heros: { name: 'Héros', many: 'les héros', beats: 'tir', skill: 'Meneur', text: 'les unités alliées proches de lui attaquent avec 2 dés de plus.' },
   tir: { name: 'Tireurs', many: 'les tireurs', beats: 'magie', skill: 'Viser', text: 'ils touchent plus facilement de loin s’ils n’ont pas bougé ce tour.' },
   magie: { name: 'Magie', many: 'la magie', beats: 'lourd', skill: 'Soigner', text: 'au lieu d’attaquer, il soigne une unité alliée et relève ses morts.' },
