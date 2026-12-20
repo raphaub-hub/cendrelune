@@ -19,11 +19,11 @@ for (let n = 0; n < N; n++) {
       const spots = [{ x: s.x, z: s.z, stay: true }, ...foes.map(f => { const l = r.gap(s, f), w = Math.hypot(f.x - s.x, f.z - s.z), keep = r.def(s).range ? r.def(s).range * 0.85 : 3, k = Math.max(0, Math.min(r.def(s).move, l - keep)) / w; return { x: s.x + (f.x - s.x) * k, z: s.z + (f.z - s.z) * k }; }), { x: 0, z: g.side ? -5 : 5 }];
       let best = null;
       for (const q of spots) { const p = q.stay ? { x: s.x, z: s.z } : r.settle(g, s, q.x, q.z, walls); if (!p) continue; const t = { ...s, ...p, moved: !q.stay }, near = foes.reduce((a, f) => Math.min(a, r.gap(t, f)), 99); let val = (Math.hypot(p.x, p.z) < 11 ? 9 : 0) - near * 0.25 + (r.covered(t) ? 3 : 0), aim = null; const reachable = r.targets(g, t); for (const f of foes) if (reachable.includes(f)) { const w = worth(g, t, f); if (w > 0 && (!aim || w > aim.w)) aim = { f, w }; } if (aim) val += aim.w; if (!best || val > best.val) best = { p, aim, val, stay: q.stay }; }
-      if (sick && lack(sick) >= 24 && Math.min(lack(sick), 3 * r.def(sick).points / r.def(sick).hp) > (best?.aim?.w ?? 0)) { sick.hp = r.mend(s, sick).left; s.moved = s.acted = true; heals++; continue; }
+      if (sick && lack(sick) >= 24 && Math.min(lack(sick), 3 * r.def(sick).points / r.def(sick).hp) > (best?.aim?.w ?? 0)) { r.applyMend(g, s, sick, r.mend(s, sick).left); heals++; continue; }
       if (!best) continue;
       if (!best.stay) Object.assign(s, best.p, { moved: true });
       if (!best.aim) { if (r.canHold(s) && foes.some(f => r.gap(s, f) < 26)) { r.hold(s); holds++; } continue; }
-      const f = best.aim.f, q = r.fight(g, s, f), k = K(s); k.a++; k.tué += (r.def(f).points) * (f.hp.length - q.left.length); k.perdu += r.def(s).points * (s.hp.length - q.backLeft.length); f.hp = q.left; s.hp = q.backLeft; s.moved = s.acted = true; fights++; if (!q.f.ranged && r.alive(s)) { const w = Math.hypot(f.x - s.x, f.z - s.z) || 1, to = r.settle(g, s, s.x + (f.x - s.x) / w * Math.max(0, r.gap(s, f)), s.z + (f.z - s.z) / w * Math.max(0, r.gap(s, f)), walls, 60); if (to) Object.assign(s, to); } r.checkOver(g);
+      const f = best.aim.f, q = r.fight(g, s, f), k = K(s); k.a++; k.tué += (r.def(f).points) * (f.hp.length - q.left.length); k.perdu += r.def(s).points * (s.hp.length - q.backLeft.length); r.applyFight(g, s, f, q); fights++;
     }
     if (g.over === undefined) r.endTurn(g);
   }

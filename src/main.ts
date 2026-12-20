@@ -4,7 +4,7 @@ import { World } from './world';
 import { Fighter } from './fighter';
 import { banner as makeBanner, Crowd, type Figure } from './crowd';
 import { DEPLOY, FAMILIES, SIDES, SIDE_COLORS, type Kind } from './units';
-import { ahead, alive, canHold, leader, regroup, checkOver, covered, def, diceOf, edge, endTurn, fight, formation, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
+import { ahead, alive, applyFight, applyMend, canHold, leader, covered, def, diceOf, edge, endTurn, fight, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
 import { Rig } from './camera';
 import { Post } from './post';
 import { Fx } from './fx';
@@ -299,10 +299,13 @@ function wholeTable() {
   rig.wholeTable();
   world.focusShadow(0, 0, 62);
   $('#back').hidden = true;
-  hint(game.over === undefined && !$('#intro').matches(':not(.gone)') ? game.turn === 1 ? (game.side ? 'Finis ton tour sur la place de l’Ange : +25 points' : 'Un doigt : tourner · deux doigts : déplacer') : 'Choisis une unité' : '');
   markGround(); refresh(); syncMarks();
-  if (waiting()) hint(net!.ok ? 'L’adversaire joue…' : 'Connexion perdue… on réessaie');
-  else if (game.over === undefined && game.turn + game.side > 1) rest(game.turn === 1 ? 'Finis ton tour sur la place de l’Ange : +25 points' : 'Choisis une unité');
+  // le tout premier tour, on rappelle les gestes ; au deuxième joueur, la place de l'Ange
+  const opening = game.turn === 1 && game.side === game.first;
+  if (game.over !== undefined || $('#intro').matches(':not(.gone)')) hint('');
+  else if (waiting()) hint(net!.ok ? 'L’adversaire joue…' : 'Connexion perdue… on réessaie');
+  else if (opening) hint('Un doigt : tourner · deux doigts : déplacer');
+  else rest(game.turn === 1 ? `Finis ton tour sur la place de l’Ange : +${SHRINE.points} points` : 'Choisis une unité');
 }
 /** Une escouade a été touchée, sur la table ou par sa pastille. */
 function touch(s: Squad) {
@@ -344,12 +347,11 @@ function touch(s: Squad) {
 
 /** Premier appui : montre où iront les figurines. Le point touché est la place du pion de tête. */
 function propose(s: Squad, x: number, z: number) {
-  const face = Math.atan2(x - s.x, z - s.z), l = Math.hypot(x - s.x, z - s.z) || 1, k = Math.max(0, l - ahead(s.hp.length)) / l, to = settle(game, s, s.x + (x - s.x) * k, s.z + (z - s.z) * k, world.walls);
+  const l = Math.hypot(x - s.x, z - s.z) || 1, k = Math.max(0, l - ahead(s.hp.length)) / l, to = settle(game, s, s.x + (x - s.x) * k, s.z + (z - s.z) * k, world.walls);
   play('choix');
   patient = null;
   if (!to || Math.hypot(to.x - s.x, to.z - s.z) < 0.6) { plan = null; hint(to ? 'Vise un peu plus loin' : 'Pas assez de place ici'); markGround(); syncMarks(); return; }
   plan = { ...to, tap: { x, z } };
-  void face;
   const n = targets(game, at(s)).length;
   hint(`Touche le rond clair pour valider${n ? ` · ${n} ${n > 1 ? 'ennemis' : 'ennemi'} à portée` : ''}${perks(at(s))}`);
   markGround(); syncMarks();
@@ -399,22 +401,12 @@ async function attack(a: Squad, t: Squad, forced?: { dice?: number[]; back?: num
   for (const q of ['#top', '#card', '#end', '#marks']) $(q).hidden = true;
   bars(true);
   await throwDice(stage, a, t, r.f);
-  const dx = t.x - a.x, dz = t.z - a.z, l = Math.hypot(dx, dz) || 1, name = def(t).name, was = t.hp.length;
+  const name = def(t).name, was = t.hp.length;
   await (r.f.ranged ? volley : melee)(stage, a, t, r.f);
   fade(true);
   await wait(0.26);
   // la partie enregistre le résultat, et les survivants reforment les rangs
-  t.hp = r.left;
-  a.hp = r.backLeft;
-  regroup(game, t);
-  a.moved = a.acted = true;
-  a.face = Math.atan2(dx, dz);
-  if (!r.f.ranged && alive(a)) {
-    const d = alive(t) ? Math.max(0, l - radius(a.hp.length) - radius(t.hp.length) - 0.5) : l * 0.8, to = settle(game, a, a.x + dx / l * d, a.z + dz / l * d, world.walls, 60, a.face);
-    if (to) Object.assign(a, to); else regroup(game, a);
-    t.face = Math.atan2(-dx, -dz);
-  }
-  checkOver(game);
+  applyFight(game, a, t, r);
   endFilm([a, t], alive(a) ? a.x : view.x, alive(a) ? a.z : view.z, view);
   const n = was - t.hp.length;
   rest(n ? `${name} : ${t.size === 1 ? 'hors de combat' : `${n} ${n > 1 ? 'pertes' : 'perte'}`}` : `${name} tient bon`);
@@ -431,11 +423,8 @@ async function care(a: Squad, t: Squad, forced?: number[]) {
   for (const q of ['#top', '#card', '#end', '#marks']) $(q).hidden = true;
   bars(true);
   await mendDice(stage, a, m);
-  t.hp = left;
-  a.moved = a.acted = true;
-  a.face = Math.atan2(t.x - a.x, t.z - a.z);
+  applyMend(game, a, t, left);
   await healing(stage, a, t, m);
-  regroup(game, t);
   fade(true);
   await wait(0.26);
   endFilm([a, t], a.x, a.z, view);
@@ -578,6 +567,7 @@ async function pump() {
       else if (m.t === 'end') next(false);
       else if (m.t === 'new') { if (net?.side === 0 && game.over !== undefined) next(false); }
       else if (m.t === 'sync') adopt(m.game as Snap, m.fresh);
+      else if (m.t === 'full') net = null;
     } catch (e) { console.error(e); }
   }
   pumping = false;
@@ -744,15 +734,19 @@ function lobby() {
     } catch { say('Impossible de créer la partie : vérifie la connexion internet'); $<HTMLButtonElement>('#host').disabled = false; }
   };
   $('#join').onclick = async () => {
-    const code = $<HTMLInputElement>('#joinCode').value.trim().toUpperCase();
-    if (code.length !== 4) { say('Le code a 4 lettres'); return; }
+    const code = $<HTMLInputElement>('#joinCode').value.replace(/\D/g, '');
+    if (code.length !== 4) { say('Le code a 4 chiffres'); return; }
     $<HTMLButtonElement>('#join').disabled = true; say('Connexion…');
     try {
       const l = local ? Link.local(1, local) : await Link.join(code);
       connect(l);
       say('Connecté ! Tu joues les Morts. La partie arrive…');
       const was = l.onMsg;
-      l.onMsg = m => { if (m.t === 'sync' && state === 'intro') { adopt(m.game as Snap, true); sit(); return; } was(m); };
+      l.onMsg = m => {
+        if (m.t === 'full') { net = null; say('Cette partie a déjà deux joueurs'); $<HTMLButtonElement>('#join').disabled = false; return; }
+        if (m.t === 'sync' && state === 'intro') { adopt(m.game as Snap, true); sit(); return; }
+        was(m);
+      };
     } catch (e) { say(e instanceof Error && e.message.length < 60 ? e.message : 'Connexion impossible : vérifie le code'); $<HTMLButtonElement>('#join').disabled = false; }
   };
 }

@@ -12,11 +12,13 @@ export type Msg =
   | { t: 'hold'; id: number }
   | { t: 'end' }
   | { t: 'new' }
+  /** la partie a déjà ses deux joueurs */
+  | { t: 'full' }
   | { t: 'sync'; fresh: boolean; game: unknown };
 
-const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const address = (code: string) => `cendrelune-v1-${code}`;
-const newCode = () => Array.from({ length: 4 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
+/** code de partie : quatre chiffres, faciles à dicter */
+const newCode = () => String(Math.floor(Math.random() * 10000)).padStart(4, '0');
 
 interface Pipe { send(m: unknown): void; close(): void }
 
@@ -27,9 +29,13 @@ export class Link {
   private pipe?: Pipe;
   private stopped = false;
   private peer?: Peer;
+  private timer?: ReturnType<typeof setTimeout>;
+  /** jeton de l'invité : seul le même téléphone peut reprendre la place après une coupure */
+  private token = Math.random().toString(36).slice(2);
+  private guest?: string;
   constructor(readonly side: Side, readonly code: string) {}
   send(m: Msg) { if (this.ok) this.pipe?.send(m); }
-  close() { this.stopped = true; this.ok = false; this.pipe?.close(); this.peer?.destroy(); }
+  close() { this.stopped = true; this.ok = false; clearTimeout(this.timer); this.pipe?.close(); this.peer?.destroy(); }
   private status(ok: boolean) { if (this.ok !== ok) { this.ok = ok; this.onStatus(ok); } }
 
   /** Branche une connexion PeerJS ; l'invité la relance tout seul si elle tombe. */
@@ -37,20 +43,27 @@ export class Link {
     const lost = () => {
       if (this.pipe !== c || this.stopped) return;
       this.status(false);
-      if (this.side === 1) setTimeout(() => this.redial(), 2500);
+      if (this.side === 1) this.later(2500);
     };
     c.on('open', () => { if (this.pipe && this.pipe !== c) this.pipe.close(); this.pipe = c; this.status(true); });
-    c.on('data', d => { if (this.pipe === c) this.onMsg(d as Msg); });
+    c.on('data', d => { if (this.pipe !== c) return; if ((d as Msg).t === 'full') this.close(); this.onMsg(d as Msg); });
     c.on('close', lost);
     c.on('error', lost);
+  }
+  /** Une seule nouvelle tentative à la fois. */
+  private later(ms: number) { clearTimeout(this.timer); this.timer = setTimeout(() => this.redial(), ms); }
+  private dial() {
+    const c = this.peer!.connect(address(this.code), { reliable: true, serialization: 'json', metadata: { token: this.token } });
+    this.attach(c);
+    this.pipe = c;
+    return c;
   }
   private redial() {
     if (this.stopped || this.ok || !this.peer) return;
     if (this.peer.disconnected) this.peer.reconnect();
-    const c = this.peer.connect(address(this.code), { reliable: true, serialization: 'json' });
-    this.attach(c);
-    this.pipe = c;
-    setTimeout(() => { if (!this.ok && this.pipe === c) { c.close(); this.redial(); } }, 6000);
+    const c = this.dial();
+    // sans réponse, on abandonne cette tentative et on recommence
+    this.timer = setTimeout(() => { if (!this.ok && this.pipe === c) { this.pipe = undefined; c.close(); this.redial(); } }, 6000);
   }
 
   /** Crée une partie : on reçoit un code à donner à l'adversaire. Celui qui crée joue les Vivants. */
@@ -60,7 +73,12 @@ export class Link {
       let open = false;
       link.peer = peer;
       peer.on('open', () => { open = true; done(link); });
-      peer.on('connection', c => link.attach(c));
+      peer.on('connection', c => {
+        const token = (c.metadata as { token?: string } | undefined)?.token;
+        if (link.guest && token !== link.guest) { c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); }); return; } // la partie a déjà son adversaire
+        link.guest = token;
+        link.attach(c);
+      });
       peer.on('disconnected', () => { if (!link.stopped) setTimeout(() => { if (!link.stopped && peer.disconnected) peer.reconnect(); }, 1500); });
       peer.on('error', e => {
         if (!open && e.type === 'unavailable-id') { peer.destroy(); Link.host().then(done, fail); }
@@ -72,13 +90,13 @@ export class Link {
   /** Rejoint la partie dont on a reçu le code. L'invité joue les Morts. */
   static join(code: string): Promise<Link> {
     return new Promise((done, fail) => {
-      const link = new Link(1, code.toUpperCase()), peer = new Peer();
+      const link = new Link(1, code), peer = new Peer();
       let settled = false;
       const end = (e?: unknown) => { if (settled) return; settled = true; if (e) { link.close(); fail(e); } else done(link); };
       link.peer = peer;
       link.onStatus = ok => { if (ok) end(); };
-      peer.on('open', () => { const c = peer.connect(address(link.code), { reliable: true, serialization: 'json' }); link.attach(c); link.pipe = c; });
-      peer.on('error', e => { if (!settled) end(e.type === 'peer-unavailable' ? new Error('Aucune partie avec ce code') : e); else if (e.type === 'peer-unavailable') setTimeout(() => link.redial(), 2500); });
+      peer.on('open', () => link.dial());
+      peer.on('error', e => { if (!settled) end(e.type === 'peer-unavailable' ? new Error('Aucune partie avec ce code') : e); else if (e.type === 'peer-unavailable') link.later(2500); });
       setTimeout(() => end(new Error('Pas de réponse : vérifie le code et la connexion')), 20000);
     });
   }

@@ -4,7 +4,7 @@
 import { chromium } from 'playwright-core'; import { preview } from 'vite';
 const [,, out, site] = process.argv, port = 4800 + Math.floor(Math.random() * 90), server = site ? null : await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
-const room = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join(''), log = [], ok = (n, v) => { console.log(v ? 'OK   ' : 'ÉCHEC', n); if (!v) fails++; };
+const room = String(Math.floor(Math.random() * 10000)).padStart(4, '0'), log = [], ok = (n, v) => { console.log(v ? 'OK   ' : 'ÉCHEC', n); if (!v) fails++; };
 let fails = 0;
 const ctx = await b.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
 const open = async name => {
@@ -35,9 +35,9 @@ const same = async n => ok(n, (await game(A)) === (await game(B)));
 
 // l'accueil : l'un crée, l'autre rejoint avec le code
 await A.tap('#duo'); await A.tap('#host'); await A.waitForSelector('#codeBox:not([hidden])');
-const code = await A.textContent('#code'); ok('code de partie affiché : ' + code, /^[A-Z]{4}$/.test(code));
+const code = await A.textContent('#code'); ok('code de partie affiché : ' + code, /^\d{4}$/.test(code));
 if (out) await A.screenshot({ path: `${out}/duo1.png` });
-await B.tap('#duo'); await B.fill('#joinCode', code.toLowerCase()); await B.tap('#join');
+await B.tap('#duo'); await B.fill('#joinCode', code); await B.tap('#join');
 await B.waitForFunction(() => window.jeu.state === 'play', null, { timeout: 15000 }); await A.waitForFunction(() => window.jeu.state === 'play', null, { timeout: 15000 });
 ok('les deux sont à la table', true);
 ok('camps : hôte Vivants, invité Morts', (await J(A, () => window.jeu.net.side)) === 0 && (await J(B, () => window.jeu.net.side)) === 1);

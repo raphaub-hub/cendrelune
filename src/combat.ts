@@ -344,7 +344,8 @@ async function duel(s: Stage, u: Duel, start: number, end: number, spare: (x: Fi
       by = spare(x);
       if (!by) { die(s, x, turn(u.axis, R(0, 6))); continue; }
       by.busy++;
-      await run(by, at(x.pos, 0).addScaledVector(at(by.pos, 0).sub(at(x.pos, 0)).normalize(), by.def.reach * 0.95), 0, 0.7, 'Sprint_Loop', s, x.pos);
+      const to = at(x.pos, 0).addScaledVector(at(by.pos, 0).sub(at(x.pos, 0)).normalize(), by.def.reach * 0.95);
+      await run(by, to, 0, THREE.MathUtils.clamp(by.pos.distanceTo(to) / 7, 0.5, 1.6), 'Sprint_Loop', s, x.pos);
       by.busy--;
     }
     await up(x, by);
@@ -389,7 +390,10 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   const { duels, cheer } = arrange(fa, fd, f, center, dir), place = new Map<Fighter, THREE.Vector3>();
   // ceux qui attendent la charge ne reculent jamais : s'il le faut, toute la mêlée se fait un peu plus en avant
   const retreat = Math.min(6, Math.max(0, ...duels.map(u => slots(u).get(u.d[0])!.clone().sub(u.d[0].pos).dot(dir) + 0.3)));
-  if (retreat > 0) { center.addScaledVector(dir, -retreat); for (const u of duels) u.c.addScaledVector(dir, -retreat); }
+  if (retreat > 0) {
+    center.addScaledVector(dir, -retreat);
+    for (const u of duels) { u.c.addScaledVector(dir, -retreat); u.c.x = THREE.MathUtils.clamp(u.c.x, 3.5 - BOARD.w / 2, BOARD.w / 2 - 3.5); u.c.z = THREE.MathUtils.clamp(u.c.z, 3.5 - BOARD.d / 2, BOARD.d / 2 - 3.5); }
+  }
   for (const u of duels) for (const [k, v] of slots(u)) place.set(k, v);
   cheer.forEach((x, i) => place.set(x, center.clone().addScaledVector(dir, (fa.includes(x) ? -1 : 1) * 8).addScaledVector(across, (i - (cheer.length - 1) / 2) * 2)));
   const width = Math.max(5, ...[...place.values()].map(q => Math.abs(q.clone().sub(center).dot(across)) * 2));

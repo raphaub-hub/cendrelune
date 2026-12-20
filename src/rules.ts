@@ -112,7 +112,7 @@ export function covered(s: Squad) {
 }
 export const led = (g: Game, s: Squad) => g.squads.some(o => o !== s && o.side === s.side && alive(o) && def(o).family === 'heros' && gap(o, s) < 8);
 /** La troupe submerge l'ennemi quand elle est au moins trois fois plus nombreuse. */
-const swarming = (_g: Game, a: Squad, b: Squad) => def(a).family === 'troupe' && a.hp.length >= 3 * b.hp.length;
+const swarming = (a: Squad, b: Squad) => def(a).family === 'troupe' && a.hp.length >= 3 * b.hp.length;
 export const diceOf = (s: Squad) => Math.min(12, s.hp.length * def(s).dice);
 /** Combien de dés, quel score pour toucher, et pourquoi. */
 export function odds(g: Game, a: Squad, b: Squad) {
@@ -120,7 +120,7 @@ export function odds(g: Game, a: Squad, b: Squad) {
   let n = diceOf(a), need = 4 + def(b).armour - def(a).force - e;
   const base = `${a.hp.length > 1 ? `${a.hp.length} figurines × ${def(a).dice} dés` : `${def(a).dice} dés`}`;
   if (led(g, a)) { const k = Math.min(2, a.hp.length); n += k; dice.push(`+${k} : un héros mène l’attaque`); }
-  if (!ranged && swarming(g, a, b)) { const k = Math.min(3, a.hp.length); n += k; dice.push(`+${k} : trois fois plus nombreux, ils submergent l’ennemi`); }
+  if (!ranged && swarming(a, b)) { const k = Math.min(3, a.hp.length); n += k; dice.push(`+${k} : trois fois plus nombreux, ils submergent l’ennemi`); }
   if (e > 0) ease.push(`${FAMILIES[def(a).family].many} bat ${FAMILIES[def(b).family].many}`.replace(/^(les .*) bat/, '$1 battent'));
   if (e < 0) hard.push(`${FAMILIES[def(a).family].many} craint ${FAMILIES[def(b).family].many}`.replace(/^(les .*) craint/, '$1 craignent'));
   if (ranged && def(a).family === 'tir' && !a.moved) { need--; ease.push('ils ont pris le temps de viser'); }
@@ -145,6 +145,32 @@ export function fight(g: Game, a: Squad, b: Squad, rnd = Math.random, forced?: {
   const w = wound(b.hp, hits, def(a).damage), v = wound(a.hp, backHits, def(b).damage);
   const f: Fight = { ranged, dice, need, hits, back, backNeed, backHits, dead: w.dead, hurt: w.hurt, backDead: v.dead, backHurt: v.hurt, lost: w.lost, backLost: v.lost, why: o };
   return { f, left: w.left, backLeft: v.left };
+}
+/**
+ * Ce que l'attaque change sur la table : les pertes, les rangs qui se resserrent, et au corps à corps
+ * l'attaquant qui reste au contact (ou avance sur la place, s'il n'y a plus personne).
+ */
+export function applyFight(g: Game, a: Squad, t: Squad, r: ReturnType<typeof fight>) {
+  const dx = t.x - a.x, dz = t.z - a.z, l = Math.hypot(dx, dz) || 1;
+  t.hp = r.left;
+  a.hp = r.backLeft;
+  a.moved = a.acted = true;
+  a.face = Math.atan2(dx, dz);
+  if (!r.f.ranged) t.face = Math.atan2(-dx, -dz);
+  regroup(g, t);
+  if (!r.f.ranged && alive(a)) {
+    const d = alive(t) ? Math.max(0, l - radius(a.hp.length) - radius(t.hp.length) - 0.5) : l * 0.8;
+    const to = settle(g, a, a.x + dx / l * d, a.z + dz / l * d, relief, 60, a.face);
+    if (to) Object.assign(a, to); else regroup(g, a);
+  }
+  checkOver(g);
+}
+/** Le soin rendu : les relevés reprennent leur place dans les rangs. */
+export function applyMend(g: Game, a: Squad, t: Squad, left: number[]) {
+  t.hp = left;
+  a.moved = a.acted = true;
+  a.face = Math.atan2(t.x - a.x, t.z - a.z);
+  regroup(g, t);
 }
 const missing = (s: Squad) => s.size * def(s).hp - s.hp.reduce((a, b) => a + b, 0);
 /** Alliés blessés ou diminués que l'unité peut soigner depuis sa place. */
