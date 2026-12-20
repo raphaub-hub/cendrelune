@@ -34,13 +34,23 @@
     <h1>Cendrelune</h1>
     <p>La nuit est tombée sur l’abbaye. Les morts, eux, se relèvent.</p>
     <button id="start" class="main" disabled>Préparation…</button>
+    <button id="duo" class="main second" hidden>Jouer à deux téléphones</button>
+    <div id="lobby" hidden>
+      <div id="codeBox" hidden><span>Code de la partie</span><b id="code"></b></div>
+      <div id="joinBox">
+        <button id="host" class="main">Créer une partie</button>
+        <p class="or">ou rejoindre avec le code reçu</p>
+        <div class="join"><input id="joinCode" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" aria-label="Code de la partie"><button id="join" class="main">Rejoindre</button></div>
+      </div>
+      <p id="duoSay" role="status"></p>
+    </div>
     <button id="showCredits" class="link">Crédits</button>
   </section>
   <dialog id="credits" aria-labelledby="creditsTitle">
     <h2 id="creditsTitle">Crédits</h2>
     <p>Projet personnel, gratuit et sans but commercial. Les modèles ci-dessous ont été allégés, recolorés et réanimés pour le jeu. Merci à leurs auteurs.</p>
     <ul></ul>
-    <p>Animations : Quaternius, Universal Animation Library (CC0). Matières du sol : Poly Haven (CC0). Bruitages : OpenGameArt (CC0), par artisticdude, rubberduck, StarNinjas et d’autres. Police : Grenze Gotisch, Omnibus-Type (OFL).</p>
+    <p>Animations : Quaternius, Universal Animation Library (CC0). Matières du sol : Poly Haven (CC0). Bruitages : OpenGameArt (CC0), par artisticdude, rubberduck, StarNinjas et d’autres. Police : Grenze Gotisch, Omnibus-Type (OFL). Partie à distance : PeerJS (MIT).</p>
     <form method="dialog"><button class="main">Fermer</button></form>
   </dialog>
   <script type="module" src="/src/main.ts"></script>

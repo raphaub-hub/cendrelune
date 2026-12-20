@@ -14,6 +14,7 @@ import { Magic } from './magic';
 import { clock, updateClock, wait } from './clock';
 import credits from './credits.json';
 import { crestImg } from './crest';
+import { Link, type Msg } from './online';
 import { background, loadSounds, play, setMuted, sound, startAudio } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)!;
@@ -203,6 +204,11 @@ let state: State = 'intro', chosen: Squad | null = null;
 let plan: { x: number; z: number; face: number; spots: [number, number][]; tap: { x: number; z: number } } | null = null;
 /** ennemi regardé pendant qu'une unité est choisie : un deuxième appui l'attaque */
 let eyed: Squad | null = null;
+/** liaison avec l'autre téléphone, en partie à distance */
+let net: Link | null = null;
+/** à distance : ce n'est pas notre tour, ou la liaison est coupée */
+const waiting = () => !!net && (!net.ok || (game.over === undefined && game.side !== net.side));
+const homeYaw = () => ((net ? net.side : game.side) ? Math.PI : 0);
 /** allié désigné pour un soin, en attente du deuxième appui */
 let patient: Squad | null = null;
 /** L'escouade telle qu'elle sera si le déplacement proposé est validé. */
@@ -229,7 +235,7 @@ const spent = (s: Squad) => !alive(s) || s.acted || (s.moved && !targets(game, s
 const allSpent = () => game.squads.filter(s => s.side === game.side).every(spent);
 /** Message du bas ; s'il ne reste rien à jouer, on le dit. */
 function rest(text = '') {
-  const done = state === 'play' && game.over === undefined && allSpent();
+  const done = !waiting() && state === 'play' && game.over === undefined && allSpent();
   $('#end').classList.toggle('ready', done);
   hint(done ? `${text ? text + ' · ' : ''}Tout le monde a joué : fin du tour` : text);
 }
@@ -295,11 +301,13 @@ function wholeTable() {
   $('#back').hidden = true;
   hint(game.over === undefined && !$('#intro').matches(':not(.gone)') ? game.turn === 1 ? (game.side ? 'Finis ton tour sur la place de l’Ange : +25 points' : 'Un doigt : tourner · deux doigts : déplacer') : 'Choisis une unité' : '');
   markGround(); refresh(); syncMarks();
-  if (game.over === undefined && game.turn + game.side > 1) rest(game.turn === 1 ? 'Finis ton tour sur la place de l’Ange : +25 points' : 'Choisis une unité');
+  if (waiting()) hint(net!.ok ? 'L’adversaire joue…' : 'Connexion perdue… on réessaie');
+  else if (game.over === undefined && game.turn + game.side > 1) rest(game.turn === 1 ? 'Finis ton tour sur la place de l’Ange : +25 points' : 'Choisis une unité');
 }
 /** Une escouade a été touchée, sur la table ou par sa pastille. */
 function touch(s: Squad) {
   if (state !== 'play' || game.over !== undefined) return;
+  if (waiting()) { play('choix'); showCard(s, s.side !== net!.side); $('#hold').hidden = $('#strike').hidden = true; return; }
   if (chosen && s !== chosen && !plan && mendable(game, chosen).includes(s)) {
     if (patient === s) { void care(chosen, s); return; }
     patient = s;
@@ -351,16 +359,17 @@ const confirms = (s: Squad, x: number, z: number) => {
 /** Deuxième appui : l'escouade se met en marche. */
 async function moveTo(s: Squad) {
   if (!plan) return;
-  const to = { x: plan.x, z: plan.z };
+  const to = { x: plan.x, z: plan.z, face: plan.face, spots: plan.spots };
   plan = null;
+  const mine = tell(s, { t: 'move', id: s.id, ...to });
   state = 'film';
   hint('');
   $('#card').hidden = $('#end').hidden = $('#marks').hidden = true;
   markGround();
-  const f = rouse(s, false), face = Math.atan2(to.x - s.x, to.z - s.z);
+  const f = rouse(s, false), face = to.face;
   refresh();
   // on garde les rangs : la figurine la plus à gauche reste à gauche
-  Object.assign(s, to, { moved: true, face });
+  Object.assign(s, to, { moved: true });
   const spots = s.hp.map((_, i) => place(s, i)), right = new THREE.Vector3(Math.cos(face), 0, -Math.sin(face)), fwd = new THREE.Vector3(Math.sin(face), 0, Math.cos(face));
   const key = (p: { x: number; z: number }) => Math.round((p.x * fwd.x + p.z * fwd.z) / 2.3) * 1000 + p.x * right.x + p.z * right.z;
   const men = f.slice().sort((a, b) => key(a.pos) - key(b.pos)), ends = spots.slice().sort((a, b) => key(a) - key(b));
@@ -374,10 +383,12 @@ async function moveTo(s: Squad) {
   if (spent(s)) rest(perks(s).slice(3));
   rig.speed = 3;
   $('#end').hidden = $('#marks').hidden = false;
+  done(mine);
 }
 
 async function attack(a: Squad, t: Squad, forced?: { dice?: number[]; back?: number[] }) {
   const r = fight(game, a, t, Math.random, forced), view = { x: rig.focus.x, z: rig.focus.z, dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch };
+  const mine = tell(a, { t: 'attack', a: a.id, b: t.id, dice: r.f.dice, back: r.f.back });
   state = 'film';
   hint('');
   release();
@@ -403,11 +414,13 @@ async function attack(a: Squad, t: Squad, forced?: { dice?: number[]; back?: num
   endFilm([a, t], alive(a) ? a.x : view.x, alive(a) ? a.z : view.z, view);
   const n = was - t.hp.length;
   rest(n ? `${name} : ${t.size === 1 ? 'hors de combat' : `${n} ${n > 1 ? 'pertes' : 'perte'}`}` : `${name} tient bon`);
+  done(mine, true);
   if (game.over !== undefined) await finish();
 }
 /** Soin : les dés, puis la lumière. Même enchaînement qu'une attaque, entre alliés. */
 async function care(a: Squad, t: Squad, forced?: number[]) {
   const { m, left } = mend(a, t, Math.random, forced), view = { dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch };
+  const mine = tell(a, { t: 'care', a: a.id, b: t.id, dice: m.dice });
   state = 'film';
   hint('');
   release();
@@ -423,11 +436,13 @@ async function care(a: Squad, t: Squad, forced?: number[]) {
   await wait(0.26);
   endFilm([a, t], a.x, a.z, view);
   rest(m.raised ? `${m.raised} ${m.raised > 1 ? 'compagnons relevés' : 'compagnon relevé'}` : m.given ? `${m.given} ♥ rendus` : 'Le soin a échoué');
+  done(mine, true);
 }
 /** Les lourds plantent leurs boucliers : c'est leur action du tour. */
 function stand(s: Squad) {
   if (state !== 'play' || !canHold(s)) return;
   plan = null;
+  const mine = tell(s, { t: 'hold', id: s.id });
   hold(s);
   play('bouclier'); play('bouclier', 0.8, 0.18); play('chute', 0.7, 0.3);
   const c = new THREE.Vector3(s.x, 0, s.z);
@@ -435,6 +450,7 @@ function stand(s: Squad) {
   for (const f of awake.get(s.id)?.f ?? []) { f.play(def(s).defend === 'shield' ? 'Idle_Shield_Loop' : 'Sword_Block', { once: true, fade: 0.12 }); fx.puff(f.pos, 2); }
   showCard(s); markGround(); syncMarks(); advise(s);
   if (allSpent()) rest('Position tenue');
+  done(mine);
 }
 /** Retour à la table après une scène. */
 function endFilm(who: Squad[], x: number, z: number, view: { dist: number; yaw: number; pitch: number }) {
@@ -461,10 +477,11 @@ function syncTurn() {
   $('#score').replaceChildren(crestImg(0, 'mini'), ` ${points(game, 0)} – ${points(game, 1)} `, crestImg(1, 'mini'));
   $('#end').textContent = game.over === undefined ? 'Fin du tour' : 'Nouvelle partie';
   document.body.dataset.side = String(game.side);
+  document.body.classList.toggle('wait', waiting());
 }
 async function announce() {
   play('tambour');
-  banner(SIDES[game.side], `tour ${game.turn} sur ${TURNS}`, game.side);
+  banner(SIDES[game.side], net ? `${game.side === net.side ? 'à toi de jouer' : 'l’adversaire joue'} · tour ${game.turn} sur ${TURNS}` : `tour ${game.turn} sur ${TURNS}`, game.side);
   await wait(1.5);
   banner('');
 }
@@ -477,35 +494,103 @@ async function finish() {
   await wait(4);
   banner('');
 }
-function next() {
+function next(local = true) {
   if (state !== 'play') return;
+  if (local && waiting()) return;
   play('choix');
-  if (game.over !== undefined) { begin(); return; }
+  if (game.over !== undefined) {
+    // à distance, c'est celui qui a créé la partie qui la remet en place
+    if (net?.side === 1) { if (local) { net.send({ t: 'new' }); hint('Nouvelle partie demandée…'); } return; }
+    begin();
+    if (net) net.send({ t: 'sync', fresh: true, game: snapshot() });
+    return;
+  }
+  if (local && net) net.send({ t: 'end' });
   release();
   const was = game.side, scored = endTurn(game);
   syncTurn();
   if (game.over !== undefined) { void finish(); return; }
-  rig.home = game.side ? Math.PI : 0;
+  rig.home = homeYaw();
   wholeTable();
   if (scored) { hint(`${SIDES[was]} tiennent la place de l’Ange : +${SHRINE.points}`); play('cor', 0.7); }
   void announce();
 }
 /** l'armée qui commence ; elle change à chaque partie, car commencer est un avantage */
 let starter: 0 | 1 = 0;
-function begin() {
+function begin(first?: 0 | 1) {
   for (const s of game?.squads ?? []) sleep(s);
-  game = newGame(world.walls, starter);
-  starter = (1 - starter) as 0 | 1;
+  game = newGame(world.walls, first ?? starter);
+  if (first === undefined) starter = (1 - starter) as 0 | 1;
   for (const f of flags) scene.remove(f);
   flags.length = 0;
   for (const s of game.squads) { const f = makeBanner(s.kind); f.rotation.y = s.id * 0.2 - 0.5; flags.push(f); scene.add(f); }
   marks.clear();
   makeMarks();
-  rig.home = game.side ? Math.PI : 0;
+  rig.home = homeYaw();
   state = 'play';
   wholeTable();
   syncTurn();
 }
+
+// --- Partie à deux téléphones
+/** Envoie l'action à l'autre téléphone si c'est la nôtre ; vrai si elle vient de ce téléphone. */
+function tell(s: Squad, m: Msg) {
+  const mine = !net || s.side === net.side;
+  if (net && mine) net.send(m);
+  return mine;
+}
+/** Après une action jouée ici, l'autre téléphone reçoit l'état exact, pour que rien ne diverge. */
+function done(mine: boolean, keep = false) {
+  if (net && mine) net.send({ t: 'sync', fresh: false, game: snapshot() });
+  if (net && !mine) { release(); if (!keep) hint('L’adversaire joue…'); markGround(); syncMarks(); }
+}
+const snapshot = () => ({ turn: game.turn, side: game.side, first: game.first, held: game.held, over: game.over ?? null, squads: game.squads.map(s => ({ x: s.x, z: s.z, face: s.face, hp: s.hp, moved: s.moved, acted: s.acted, hold: !!s.hold, spots: s.spots ?? null })) });
+type Snap = ReturnType<typeof snapshot>;
+function adopt(p: Snap, fresh: boolean) {
+  if (fresh) begin(p.first);
+  release();
+  Object.assign(game, { turn: p.turn, side: p.side, first: p.first, held: p.held, over: p.over ?? undefined });
+  p.squads.forEach((q, i) => Object.assign(game.squads[i], { ...q, spots: q.spots ?? undefined }));
+  for (const s of game.squads) sleep(s);
+  rig.home = homeYaw();
+  syncTurn(); refresh(); markGround(); syncMarks();
+  if (fresh) { wholeTable(); void announce(); }
+}
+const inbox: Msg[] = [];
+let pumping = false;
+const pause = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Joue, dans l'ordre, ce qui arrive de l'autre téléphone ; une scène à la fois. */
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (inbox.length) {
+    while (state !== 'play') await pause(80);
+    const m = inbox.shift()!, q = game.squads;
+    try {
+      if (m.t === 'move') { plan = { x: m.x, z: m.z, face: m.face, spots: m.spots ?? [], tap: { x: m.x, z: m.z } }; await moveTo(q[m.id]); }
+      else if (m.t === 'attack') await attack(q[m.a], q[m.b], { dice: m.dice, back: m.back });
+      else if (m.t === 'care') await care(q[m.a], q[m.b], m.dice);
+      else if (m.t === 'hold') { stand(q[m.id]); release(); hint('L’adversaire tient la position'); }
+      else if (m.t === 'end') next(false);
+      else if (m.t === 'new') { if (net?.side === 0 && game.over !== undefined) next(false); }
+      else if (m.t === 'sync') adopt(m.game as Snap, m.fresh);
+    } catch (e) { console.error(e); }
+  }
+  pumping = false;
+}
+/** Branche la liaison : ce qui arrive est joué, et l'état de la liaison s'affiche. */
+function connect(l: Link) {
+  net = l;
+  l.onMsg = m => { inbox.push(m); void pump(); };
+  l.onStatus = ok => {
+    syncTurn();
+    if (state === 'play' && !chosen) hint(ok ? (waiting() ? 'L’adversaire joue…' : 'Reconnecté : à toi de jouer') : 'Connexion perdue… on réessaie');
+    // l'hôte renvoie la partie entière à chaque (re)connexion
+    if (ok && l.side === 0) void (async () => { while (state === 'film') await pause(100); l.send({ t: 'sync', fresh: !started, game: snapshot() }); started = true; })();
+  };
+}
+/** l'hôte a déjà envoyé la partie une première fois */
+let started = false;
 
 // --- Toucher : un doigt fait tourner la table, deux doigts la déplacent et zooment, un appui choisit
 const fingers = new Map<number, { x: number; y: number }>();
@@ -524,6 +609,7 @@ function tap(x: number, y: number) {
   let best: Squad | null = null, d = tol;
   if (p) for (const s of game.squads) s.hp.forEach((_, i) => { const q = place(s, i), k = Math.hypot(q.x - p.x, q.z - p.z); if (k < d) { d = k; best = s; } });
   const g = onGround(x, y, 0);
+  if (waiting()) { if (best) touch(best); else if (!$('#card').hidden) { play('choix'); $('#card').hidden = true; } return; }
   if (chosen && plan && g && confirms(chosen, g.x, g.z)) { void moveTo(chosen); return; }
   if (best && best !== chosen) { touch(best); return; }
   if (best === chosen && chosen && !plan) { drop(); return; }
@@ -557,7 +643,7 @@ canvas.addEventListener('pointercancel', lift);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (state === 'play') rig.pinch(e.deltaY < 0 ? 1.1 : 0.9); }, { passive: false });
 $('#back').onclick = () => { if (state !== 'play') return; play('choix'); wholeTable(); };
-$('#end').onclick = next;
+$('#end').onclick = () => next(true);
 $('#hold').onclick = () => { if (chosen) stand(chosen); };
 $('#strike').onclick = () => { if (chosen && eyed && state === 'play') void attack(chosen, eyed); };
 $('#why').onclick = () => { play('choix'); about(!!$('#card .about').hidden); };
@@ -625,6 +711,46 @@ function loop(now: number) {
 
 // --- Démarrage
 const breathe = () => new Promise(f => setTimeout(f));
+/** On quitte l'accueil pour la table. */
+function sit() {
+  startAudio(); background('vent', 0.5, 3);
+  $('#intro').classList.add('gone');
+  for (const q of ['#top', '#end', '#marks']) $(q).hidden = false;
+  state = 'play';
+  rig.home = homeYaw();
+  wholeTable(); syncTurn();
+  void announce();
+}
+/** Accueil, partie à distance : créer (on reçoit un code) ou rejoindre (on tape le code). */
+function lobby() {
+  const say = (t: string) => { $('#duoSay').textContent = t; };
+  const local = query.get('local');
+  $('#duo').onclick = () => { play('choix'); $('#lobby').hidden = false; $('#duo').hidden = $('#start').hidden = true; startAudio(); };
+  $('#host').onclick = async () => {
+    $<HTMLButtonElement>('#host').disabled = true; say('Création de la partie…');
+    try {
+      const l = local ? Link.local(0, local) : await Link.host();
+      $('#code').textContent = l.code; $('#codeBox').hidden = false; $('#joinBox').hidden = true;
+      say('Donne ce code à ton adversaire. Tu joues les Vivants.');
+      connect(l);
+      const was = l.onStatus;
+      l.onStatus = ok => { if (ok && state === 'intro') { begin(); sit(); } was(ok); };
+      if (l.ok) l.onStatus(true);
+    } catch { say('Impossible de créer la partie : vérifie la connexion internet'); $<HTMLButtonElement>('#host').disabled = false; }
+  };
+  $('#join').onclick = async () => {
+    const code = $<HTMLInputElement>('#joinCode').value.trim().toUpperCase();
+    if (code.length !== 4) { say('Le code a 4 lettres'); return; }
+    $<HTMLButtonElement>('#join').disabled = true; say('Connexion…');
+    try {
+      const l = local ? Link.local(1, local) : await Link.join(code);
+      connect(l);
+      say('Connecté ! Tu joues les Morts. La partie arrive…');
+      const was = l.onMsg;
+      l.onMsg = m => { if (m.t === 'sync' && state === 'intro') { adopt(m.game as Snap, true); sit(); return; } was(m); };
+    } catch (e) { say(e instanceof Error && e.message.length < 60 ? e.message : 'Connexion impossible : vérifie le code'); $<HTMLButtonElement>('#join').disabled = false; }
+  };
+}
 async function boot() {
   const start = $<HTMLButtonElement>('#start'), say = (k: number) => { start.textContent = `Préparation… ${Math.round(k * 100)} %`; };
   resize();
@@ -674,12 +800,15 @@ async function boot() {
   rig.update(10);
   world.focusShadow(hero.x, hero.z + 4, 20);
   refresh();
-  start.textContent = 'S’asseoir à la table';
+  start.textContent = 'Jouer sur ce téléphone';
+  lobby();
   start.disabled = false;
-  start.onclick = () => { startAudio(); background('vent', 0.5, 3); $('#intro').classList.add('gone'); for (const q of ['#top', '#end', '#marks']) $(q).hidden = false; state = 'play'; wholeTable(); void announce(); };
+  start.onclick = sit;
+  $('#duo').hidden = false;
+  start.parentElement!.classList.add('ready');
   const hooks = {
     select: (i: number) => select(game.squads[i]), propose: (i: number, x: number, z: number) => propose(game.squads[i], x, z), moveTo: (i: number) => moveTo(game.squads[i]), care: (i: number, j: number, forced?: number[]) => care(game.squads[i], game.squads[j], forced), get plan() { return plan; }, attack: (i: number, j: number, forced?: { dice?: number[]; back?: number[] }) => attack(game.squads[i], game.squads[j], forced),
-    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rouse: (i: number) => rouse(game.squads[i], false), rig, scene, renderer, clock, odds, isRanged, strike: () => $('#strike').click(), drop, lead: () => (chosen && plan ? place(at(chosen), leader(chosen.hp.length)) : null), get chosen() { return chosen?.id ?? null; }, hold: (i: number) => { select(game.squads[i]); stand(game.squads[i]); }, get game() { return game; }, get state() { return state; },
+    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rouse: (i: number) => rouse(game.squads[i], false), rig, scene, renderer, clock, odds, isRanged, strike: () => $('#strike').click(), drop, get net() { return net ? { side: net.side, ok: net.ok, code: net.code } : null; }, get inbox() { return inbox.length + (pumping ? 1 : 0); }, lead: () => (chosen && plan ? place(at(chosen), leader(chosen.hp.length)) : null), get chosen() { return chosen?.id ?? null; }, hold: (i: number) => { select(game.squads[i]); stand(game.squads[i]); }, get game() { return game; }, get state() { return state; },
     mesure: () => ({ qualite: quality, etat: state, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, perdu: lost }),
   };
   if (test) {

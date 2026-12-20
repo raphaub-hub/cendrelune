@@ -2,13 +2,17 @@
 
 Un jeu de figurines original, à jouer sur téléphone comme autour d'une vraie table. Titre, noms et histoires provisoires.
 
-**État :** partie à deux sur un même téléphone, deux armées, mêlées, tirs, magie et soins mis en scène en 3D. À venir : choix de l'armée, puis partie à distance.
+**État :** partie à deux, sur un même téléphone ou sur deux téléphones ; deux armées, mêlées, tirs, magie et soins mis en scène en 3D. À venir : choix de l'armée.
+
+## Jouer à deux téléphones
+Sur l'accueil, « Jouer à deux téléphones ». L'un touche « Créer une partie » et lit le code de 4 lettres à l'autre, qui le tape puis touche « Rejoindre ». Celui qui crée joue les Vivants, l'autre les Morts. Chacun voit la table de son côté ; les coups et les dés passent d'un téléphone à l'autre, et chacun voit les combats de l'adversaire. Si la liaison tombe, elle se rétablit d'elle-même. La liaison est directe entre les téléphones (WebRTC, bibliothèque PeerJS) : le serveur public gratuit de PeerJS sert seulement à se trouver grâce au code. Aucun compte, aucune donnée personnelle.
 
 ## Travailler dessus
 - `npm install`, puis `npm run dev`
 - `npm run build` vérifie et fabrique le site dans `dist/`
 - `node tools/shots.mjs <dossier> portrait table` : captures de contrôle (un seul navigateur à la fois)
 - `node tools/partie.mjs <dossier> [url]` : joue un morceau de partie au doigt et mesure la fluidité
+- `node tools/duo.mjs [dossier]` : partie à deux téléphones simulée par deux pages reliées sans réseau
 - `node tools/equilibre.mjs 400` : parties automatiques, pour l'équilibre des armées
 - `node tools/epreuve.mjs 60` : enchaîne des combats au hasard pour vérifier qu'aucune scène ne se bloque
 - `node tools/poses.mjs <image> <escouade> <clips>` : planche d'une animation
