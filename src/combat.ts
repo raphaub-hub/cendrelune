@@ -6,12 +6,19 @@ import type { Dice } from './dice';
 import type { Fx } from './fx';
 import { TRAY, type World } from './world';
 import { clock, ease, tween, until, wait } from './clock';
-import { play } from './sound';
+import { background, play } from './sound';
+import { arc, type Magic } from './magic';
 import { turn, type Fighter } from './fighter';
-import { BOARD, def, type Fight, type Squad } from './rules';
+import { BOARD, def, type Fight, type Mend, type Squad } from './rules';
+
+/** Écran de résultat : un titre, au plus une ligne et des pastilles, et l'explication derrière un « ? ». */
+export interface Result { title: string; sub?: string; chips?: { side: 0 | 1; text: string }[]; help: string }
 
 export interface Stage {
   rig: Rig; dice: Dice; fx: Fx; world: World;
+  magic: Magic;
+  /** Affiche un résultat le temps de le lire ; un appui l'abrège, le « ? » le retient. */
+  result(r: Result, seconds: number): Promise<void>;
   banner(t: string, sub?: string): void; fade(on: boolean): void; flash(k: number): void;
   /** Donne vie à une escouade : ses figurines quittent leurs socles. */
   wake(s: Squad): Fighter[];
@@ -22,26 +29,41 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), at = (p: THREE.Ve
 const R = (a: number, b: number) => a + Math.random() * (b - a), pick = <T>(l: T[]) => l[Math.floor(Math.random() * l.length)];
 const mean = (l: Fighter[]) => l.reduce((v, f) => v.add(f.pos), V()).divideScalar(l.length || 1);
 
+const some = (n: number, one: string, many = one + 's') => `${n} ${n > 1 ? many : one}`;
 /** 1. Les dés, dans leur plateau. */
-export async function throwDice(s: Stage, A: Squad, D: Squad, f: Fight) {
+async function cast(s: Stage, groups: { values: number[]; side: 0 | 1; need: number }[], r: Result, good: boolean) {
   const p = s.rig.portrait, c = V(TRAY.x, TRAY.y, TRAY.z);
   s.fade(true); await wait(0.22);
   s.world.focusShadow(TRAY.x, TRAY.z, 11);
-  s.rig.shot(V(c.x, p ? 27 : 17, c.z + (p ? 11 : 8)), V(c.x, 0, c.z + (p ? 0.5 : 0.8)), 42, { cut: true, range: 40 });
+  s.rig.shot(V(c.x, p ? 33 : 18, c.z + (p ? 13 : 8)), V(c.x, 0, c.z + (p ? 0.5 : 0.8)), 42, { cut: true, range: 40 });
   s.rig.toPos.y -= 1.5;
   s.fade(false);
-  const groups = [{ values: f.dice, side: A.side, need: f.need }];
-  if (f.back.length) groups.push({ values: f.back, side: D.side, need: f.backNeed });
   await s.dice.roll(groups, TRAY);
-  await wait(0.2);
-  const n = (k: number) => (k === 0 ? 'Raté' : k === 1 ? '1 touche' : `${k} touches`);
-  s.banner(f.back.length ? `${f.hits} contre ${f.backHits}` : n(f.hits) + (f.hits ? ' !' : ''), f.back.length ? `${def(A).name} : ${f.need}+   ·   riposte : ${f.backNeed}+` : `il fallait ${f.need} ou plus`);
-  if (f.hits) play('drum');
-  await s.dice.highlight();
-  await wait(1.15);
+  await wait(0.15);
+  if (good) play('tambour');
+  void s.dice.highlight();
+  await s.result(r, 3.2);
   s.fade(true); await wait(0.24);
-  s.banner('');
   s.dice.clear();
+}
+export function throwDice(s: Stage, A: Squad, D: Squad, f: Fight) {
+  const miss = f.dice.length - f.hits, groups = [{ values: f.dice, side: A.side, need: f.need }];
+  if (f.back.length) groups.push({ values: f.back, side: D.side, need: f.backNeed });
+  return cast(s, groups, {
+    title: f.hits ? `${some(f.hits, 'touche')}${miss ? ` et ${some(miss, 'parade')}` : ''} !` : 'Tout est paré !',
+    sub: f.back.length ? `Riposte : ${f.backHits ? some(f.backHits, 'touche') : 'aucune touche'}` : undefined,
+    help: `Chaque dé est un coup. Il faut ${f.need} ou plus pour toucher : les gros dés ont touché, les petits sont parés. Plus on est fort, plus c’est facile ; plus l’armure d’en face est solide, plus c’est dur.${f.back.length ? ` Au corps à corps, l’ennemi rend les coups : lui a besoin de ${f.backNeed} ou plus.` : ' De loin, l’ennemi ne peut pas riposter.'}`,
+  }, f.hits > 0);
+}
+export function mendDice(s: Stage, A: Squad, m: Mend) {
+  return cast(s, [{ values: m.dice, side: A.side, need: m.need }], { title: m.hits ? `${some(m.hits, 'soin')} !` : 'Le soin échoue…', help: `Chaque dé de ${m.need} ou plus rend un point de vie : d’abord aux blessés, puis pour relever un compagnon tombé.` }, m.hits > 0);
+}
+
+/** La voix de chacun : cris, ou cliquetis d'os. */
+function voice(f: Fighter, dead: boolean) {
+  if (f.def.bones) play('os', dead ? 1 : 0.5);
+  else if (f.def.side) play(dead ? 'os' : 'touche', 0.6);
+  else play(f.kind === 'cuirasse' ? (dead ? 'femmeMort' : 'femme') : dead ? 'mort' : 'homme');
 }
 
 type Res = 'parry' | 'hurt' | 'dead';
@@ -68,20 +90,21 @@ async function strike(s: Stage, by: Fighter, to: Fighter, res: Res, big = false)
   const o = by.pos.clone(), want = at(to.pos, 0).addScaledVector(d, -by.def.reach * 0.92); // il entre dans la distance
   by.play(clip, { once: true, fade: 0.1, speed });
   void tween(hit, k => by.pos.lerpVectors(o, want, ease(k)));
-  if (Math.random() < 0.6) play('whoosh');
+  if (Math.random() < 0.7) play('souffle');
   await wait(hit - lead);
   if (res === 'parry') defend(to, by, d); else to.lookAt(by.pos);
   await wait(lead);
   const p = at(to.pos, 1.35).addScaledVector(d, -0.5);
   if (res === 'parry') {
     to.knock(d, 0.16); by.knock(d, -0.1);
-    if (to.def.defend !== 'dodge') { play('clang'); s.fx.sparks(p, d.clone().negate(), 12, '#ffd9a0', 0.5); }
+    if (to.def.defend !== 'dodge') { play(to.def.defend === 'shield' ? 'bouclier' : 'epee'); s.fx.sparks(p, d.clone().negate(), 12, '#ffd9a0', 0.5); }
   } else {
-    play('hit');
+    play('touche');
     s.fx.sparks(p, d, res === 'dead' ? 26 : 16, to.def.side ? '#8dffc0' : '#ffb050', 0.6);
     s.fx.puff(to.pos, 4, to.def.side ? '#b7a98a' : '#8d8071');
     if (res === 'dead') die(s, to, d);
     else {
+      voice(to, false);
       to.play(pick(['Hit_Chest', 'Hit_Head', 'Hit_Knockback']), { once: true, fade: 0.05, speed: 0.95 });
       to.knock(d, 0.75);
       const b = to.pos.clone();
@@ -105,7 +128,7 @@ function die(s: Stage, f: Fighter, d: THREE.Vector3) {
   void wait(0.75).then(() => s.fx.puff(f.pos, 7, '#8d8071'));
   // l'âme s'échappe
   void wait(0.9).then(() => s.fx.motes(at(f.pos, 0.3), 12, f.def.side ? '#3dff8e' : '#9fb8ff', 0.6));
-  if (f.def.bones) play('bones');
+  voice(f, true);
 }
 
 // ---------------------------------------------------------------- Répartition en duels
@@ -170,7 +193,7 @@ async function run(f: Fighter, to: THREE.Vector3, delay: number, time: number, c
   await tween(dur, k => {
     f.pos.lerpVectors(from, to, k).addScaledVector(bend, Math.sin(k * Math.PI));
     f.pos.y = 0;
-    if (k * dur > n * 0.3) { n++; if (loud) { play('step'); s.fx.puff(f.pos, 1); } }
+    if (k * dur > n * 0.3) { n++; if (loud) { play('pas'); s.fx.puff(f.pos, 1); } }
   });
   f.lookAt(face);
 }
@@ -203,7 +226,7 @@ async function duel(s: Stage, u: Duel, start: number, end: number) {
     if (doomed.length === 1 && doomed[0] === by && foes(by).length === 1) { // ils se tuent l'un l'autre
       doomed.pop();
       const k = at(by.pos, 0).sub(at(x.pos, 0)).normalize();
-      await Promise.all([strike(s, by, x, 'dead', true), wait(0.5).then(() => { play('hit'); s.fx.sparks(at(by.pos, 1.3), k, 16, '#ffb050', 0.6); die(s, by, k); })]);
+      await Promise.all([strike(s, by, x, 'dead', true), wait(0.5).then(() => { play('touche'); s.fx.sparks(at(by.pos, 1.3), k, 16, '#ffb050', 0.6); die(s, by, k); })]);
     } else await strike(s, by, x, 'dead', doomed.length === 0);
   }
   if (standing(u.a).length && standing(u.d).length) await spar(end);
@@ -249,21 +272,22 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   for (const x of fa) { x.lookAt(d0, true); x.guard(0); }
   for (const x of fd) { x.lookAt(a0, true); x.idle(0); }
   const spread = Math.max(2.5, ...fa.map(x => x.pos.distanceTo(a0)));
-  shoot(s, all, fa, a0, dir, [0.5, -0.5, 0.85, -0.85], p ? 4.5 + spread * 1.7 : 4 + spread * 1.1, 1.1, 1.3, p ? 48 : 38, { cut: true, range: 7 });
+  shoot(s, all, fa, a0, dir, [0.5, -0.5, 0.85, -0.85], p ? 6.6 + spread * 1.9 : 5.6 + spread * 1.4, 1.7, 1.3, p ? 48 : 38, { cut: true, range: 7 });
   s.rig.toPos.addScaledVector(dir, 0.9);
   s.fade(false);
-  play('horn');
+  play('cor'); play('degaine', 1, 0.55);
+  background('guerre', 0.55, 0.5);
   s.fx.motes(at(a0, 0.4), 20, A.side ? '#b06aff' : '#7fa4ff', spread);
   await wait(solo ? 0.85 : 1);
 
   // la charge : les attaquants courent chacun vers leur adversaire, les défenseurs avancent d'un pas et se mettent en garde
   const far = Math.max(...fa.map(x => x.pos.distanceTo(place.get(x)!))), dur = THREE.MathUtils.clamp(far / 7.6, 0.9, 2.6), back = turn(dir, Math.PI * 0.86), mid = a0.clone();
-  s.rig.shot(at(a0, 3.2).addScaledVector(back, p ? 11 + spread : 7.5 + spread), at(a0, 1).addScaledVector(dir, 5), p ? 54 : 46, { cut: true, speed: 8, range: 16 });
+  s.rig.shot(at(a0, 4.2).addScaledVector(back, p ? 13.5 + spread : 9.5 + spread), at(a0, 1).addScaledVector(dir, 5), p ? 54 : 46, { cut: true, speed: 8, range: 16 });
   s.world.clear(s.rig.toPos, a0, 2);
   s.world.focusShadow((a0.x + center.x) / 2, (a0.z + center.z) / 2, Math.max(12, a0.distanceTo(center) / 2 + 9));
   void tween(dur, k => {
     mid.lerpVectors(a0, center, k);
-    s.rig.toPos.copy(at(mid, 3.2 - k)).addScaledVector(back, (p ? 11 : 7.5) + spread * (1 - k));
+    s.rig.toPos.copy(at(mid, 4.2 - k)).addScaledVector(back, (p ? 13.5 : 9.5) + spread * (1 - k));
     s.rig.toLook.copy(at(mid, 1)).addScaledVector(dir, 5 * (1 - k));
   });
   await Promise.all([
@@ -275,7 +299,8 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   s.world.focusShadow(center.x, center.z, Math.max(7, width / 2 + 3));
   const start = clock.time, count = (u: Duel) => u.doomA.length + u.doomD.length + u.hurtA.length + u.hurtD.length;
   const loud = duels.filter(u => u.doomA.length + u.doomD.length).sort((x, y) => x.climax - y.climax), end = start + Math.max(2.6, ...duels.map(u => u.climax + 0.6 * count(u)));
-  play('clang');
+  play('epee'); play('bouclier');
+  background('clameur', 0.5, 0.4);
   s.rig.trauma = 0.7;
   s.fx.shock(center);
   for (const u of duels) s.fx.puff(u.c, 4);
@@ -284,7 +309,7 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   for (const x of cheer) x.guard();
   const fov = p ? 52 : 42, sides = [Math.PI / 2, -Math.PI / 2, 2, -2, 1.2, -1.2];
   // en hauteur on filme la ligne de bataille depuis son extrémité, en largeur on la prend de trois quarts
-  const wide = p ? width * 0.42 + 8 : fitWidth(s, width * 0.8, fov), views = p ? [1.25, -1.25, 1.9, -1.9] : [2.45, -2.45, 0.7, -0.7];
+  const wide = p ? width * 0.5 + 10.5 : fitWidth(s, width * 0.95, fov) + 1, views = p ? [1.25, -1.25, 1.9, -1.9] : [2.45, -2.45, 0.7, -0.7];
   if (!solo) shoot(s, [], [], center, dir, views, wide, wide * 0.4, 0.9, fov, { cut: true, range: wide * 1.2, speed: 1 });
 
   // gros plans sur deux ou trois duels, au moment où ils basculent
@@ -296,7 +321,7 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
     while (!over) {
       const others = all.filter(x => !x.down && x !== hero).sort((x, y) => x.pos.distanceTo(hero.pos) - y.pos.distanceTo(hero.pos)), foe = others.find(x => x.busy) ?? others[0];
       const look = foe ? hero.pos.clone().lerp(foe.pos, 0.35) : hero.pos.clone();
-      shoot(s, all, [hero], look, dir, round.slice().sort(() => Math.random() - 0.5), p ? 7.6 : 6, p ? 3.6 : 3, 1.05, p ? 48 : 42, { cut: true, speed: 1 });
+      shoot(s, all, [hero], look, dir, round.slice().sort(() => Math.random() - 0.5), p ? 10.4 : 8, p ? 4.4 : 3.6, 1.05, p ? 48 : 42, { cut: true, speed: 1 });
       s.rig.toPos.lerp(s.rig.toLook, 0.1);
       await Promise.race([fights, wait(1.7)]);
     }
@@ -305,7 +330,7 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   for (const [i, u] of stars.entries()) {
     const t = start + u.climax - 0.75;
     if (!solo) { if (clock.time > t + 0.8) continue; await until(t); }
-    shoot(s, all, [u.a[0], u.d[0]], u.c, u.axis, [...sides, 0.9, -0.9, 2.3, -2.3], (p ? 7 : 5) + (u.a.length + u.d.length) * 0.45, p ? 2.3 : 1.8, 1.1, p ? 48 : 40, { cut: true, speed: 1.2 });
+    shoot(s, all, [u.a[0], u.d[0]], u.c, u.axis, [...sides, 0.9, -0.9, 2.3, -2.3], (p ? 9.8 : 7) + (u.a.length + u.d.length) * 0.5, p ? 2.9 : 2.3, 1.1, p ? 48 : 40, { cut: true, speed: 1.2 });
     s.rig.toPos.lerp(s.rig.toLook, 0.12);
     if (i === stars.length - 1 && loud.includes(u)) { // ralenti sur le dernier coup
       await until(start + u.climax + 0.15);
@@ -323,42 +348,43 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   if (!standing(fa).length || !standing(fd).length) for (const x of [...standing(fa), ...standing(fd)]) void wait(R(0, 0.4)).then(() => x.play('Sword_Regular_C', { once: true, fade: 0.3, speed: 0.8 }));
   await outcome(s, A, D, f);
 }
-const lost = (n: number, q: Squad) => (!n ? '' : q.size === 1 ? `${def(q).name} tombe` : `${def(q).name} : ${n} ${n > 1 ? 'pertes' : 'perte'}`);
+/** Pertes d'un camp : figurines tombées, ou points de vie pour un personnage seul. */
+const toll = (q: Squad, dead: number, hp: number) => ({ side: q.side, text: q.size === 1 ? (dead ? 'hors de combat' : `−${hp} ♥`) : dead ? some(dead, 'perte') : 'aucune perte' });
 async function outcome(s: Stage, A: Squad, D: Squad, f: Fight) {
-  const l = [lost(f.dead, D), lost(f.backDead, A)].filter(Boolean), won = f.dead >= D.hp.length;
-  s.banner(won ? (D.size === 1 ? 'Terrassé !' : 'Anéantis !') : f.dead + f.backDead ? (f.ranged ? 'Touchés !' : 'Le choc') : D.size === 1 ? 'Toujours debout' : 'Tous debout', l.join('   ·   ') || 'aucune perte');
-  if (won) play('drum');
-  await wait(1.6);
-  s.banner('');
+  const won = f.dead >= D.hp.length, beaten = f.backDead >= A.hp.length, none = !f.lost && !f.backLost;
+  const title = won && beaten ? 'Plus personne…' : won ? (D.size === 1 ? 'Terrassé !' : 'Anéantis !') : beaten ? 'Quelle folie !' : none ? (f.ranged ? 'Manqué !' : 'Rien ne cède') : f.ranged ? 'Touchés !' : f.backDead > f.dead ? 'Retour de bâton' : f.dead >= 6 ? 'Quel carnage !' : 'Le choc';
+  if (won) play('tambour');
+  background('guerre', 0); background('clameur', 0);
+  const chips = [toll(D, f.dead, f.lost)];
+  if (!f.ranged) chips.push(toll(A, f.backDead, f.backLost));
+  if (none) chips.length = 0;
+  await s.result({ title, chips, help: `Chaque touche enlève ${def(A).damage > 1 ? `${def(A).damage} points de vie` : 'un point de vie'}. Une figurine qui n’en a plus tombe, et l’adversaire marque ses points.${f.hurt || f.backHurt ? ' Une figurine blessée reste debout, mais affaiblie.' : ''}` }, 3.6);
 }
 
 // ---------------------------------------------------------------- 3. Tirs et sorts
 export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
+  if (def(A).magic) return spell(s, A, D, f);
   const fa = s.wake(A), fd = s.wake(D), all = [...fa, ...fd], u = def(A), p = s.rig.portrait, a0 = mean(fa), d0 = mean(fd), dir = at(d0, 0).sub(at(a0, 0)).normalize(), col = u.color ?? '#ffffff';
   const sa = Math.max(1.6, ...fa.map(x => x.pos.distanceTo(a0))), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
   s.world.clear(a0, a0, sa + 2);
   s.world.clear(d0, d0, sd + 2);
-  for (const x of fa) { x.lookAt(d0, true); if (u.magic) x.play('Spell_Simple_Idle_Loop', { fade: 0 }); else x.guard(0); }
+  for (const x of fa) { x.lookAt(d0, true); x.guard(0); }
   for (const x of fd) { x.lookAt(a0, true); x.idle(0); }
   // en joue
   s.world.focusShadow(a0.x, a0.z, sa + 5);
-  shoot(s, all, fa, a0, dir, [0.6, -0.6, 0.95, -0.95], p ? 4.2 + sa * 1.8 : 3.4 + sa * 1.3, u.magic ? 0.9 : 1.5, 1.45, p ? 46 : 36, { cut: true, speed: 1, range: 6 });
+  shoot(s, all, fa, a0, dir, [0.6, -0.6, 0.95, -0.95], p ? 6 + sa * 2 : 4.8 + sa * 1.5, 1.8, 1.45, p ? 46 : 36, { cut: true, speed: 1, range: 6 });
   s.rig.toPos.lerp(s.rig.toLook, 0.14);
   s.fade(false);
-  if (u.magic) {
-    play('charge');
-    let n = 0;
-    await tween(1.3, k => { if (k * 34 > n) { n++; s.fx.motes(at(a0, 0.4), 3, col, 1.1); } s.fx.light(at(a0, 2.4), col, 8 + k * 26); });
-  } else await wait(1.05);
+  await wait(1.05);
   // la volée, par-dessus les épaules
   s.world.focusShadow((a0.x + d0.x) / 2, (a0.z + d0.z) / 2, a0.distanceTo(d0) / 2 + 7);
-  s.rig.shot(at(a0, p ? 4 : 3.2).addScaledVector(turn(dir, Math.PI * 0.88), (p ? 7.5 : 5.5) + sa), at(d0, 1), p ? 44 : 36, { cut: true, range: 60, speed: 1 });
+  s.rig.shot(at(a0, p ? 4 : 3.2).addScaledVector(turn(dir, Math.PI * 0.88), (p ? 9.5 : 7) + sa), at(d0, 1), p ? 44 : 36, { cut: true, range: 60, speed: 1 });
   s.world.clear(s.rig.toPos, a0, 1.6);
   // chaque projectile connaît déjà sa cible et son effet
-  const dead = fd.slice().sort(() => Math.random() - 0.5).slice(0, f.dead), hurt = fd.filter(x => !dead.includes(x)).slice(0, f.hurt), n = u.magic ? 1 : Math.max(fa.length, dead.length + hurt.length);
+  const dead = fd.slice().sort(() => Math.random() - 0.5).slice(0, f.dead), hurt = fd.filter(x => !dead.includes(x)).slice(0, f.hurt), n = Math.max(fa.length, dead.length + hurt.length);
   const aims: [Fighter, Res][] = [...dead.map(x => [x, 'dead'] as [Fighter, Res]), ...hurt.map(x => [x, 'hurt'] as [Fighter, Res])];
   while (aims.length < n) { const l = fd.filter(x => !dead.includes(x)); aims.push([pick(l.length ? l : fd), 'parry']); }
-  const speed = u.magic ? 15 : 30, flight = a0.distanceTo(d0) / speed;
+  const speed = 30, flight = a0.distanceTo(d0) / speed;
   // ceux d'en face voient venir le coup : boucliers levés, ou têtes rentrées
   void wait(flight * 0.4).then(() => { for (const x of fd) if (!dead.includes(x)) void wait(R(0, 0.2)).then(() => x.play(x.def.defend === 'shield' ? 'Idle_Shield_Loop' : 'Crouch_Idle_Loop', { fade: 0.14 })); });
   const land = (x: Fighter, res: Res, d: THREE.Vector3) => {
@@ -367,57 +393,25 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
     if (res === 'parry') {
       x.knock(d, 0.2);
       void wait(0.8).then(() => { if (!x.down && !x.busy) x.guard(0.35); });
-      if (x.def.defend === 'shield') { play('clang'); s.fx.sparks(c, d.clone().negate(), 9, '#ffd9a0', 0.4); } else s.fx.puff(at(x.pos, 0).addScaledVector(d, 1), 3);
+      if (x.def.defend === 'shield') { play('bouclier'); s.fx.sparks(c, d.clone().negate(), 9, '#ffd9a0', 0.4); } else s.fx.puff(at(x.pos, 0).addScaledVector(d, 1), 3);
       return;
     }
-    play('hit');
+    play('carreau');
     s.fx.sparks(c, d, 18, col, 0.6);
     if (res === 'dead') die(s, x, d);
-    else { x.play('Hit_Chest', { once: true, fade: 0.05 }); x.knock(d, 0.7); void wait(0.6).then(() => x.guard()); }
+    else { voice(x, false); x.play('Hit_Chest', { once: true, fade: 0.05 }); x.knock(d, 0.7); void wait(0.6).then(() => x.guard()); }
   };
   const cutTo = () => {
     const fov = p ? 48 : 40;
     s.world.focusShadow(d0.x, d0.z, sd + 6);
-    shoot(s, [], [], d0, dir, [2.2, -2.2, 1.8, -1.8, 2.6, -2.6], p ? 6.5 + sd * 0.8 : 5 + sd * 1.1, p ? 4.4 : 3.4, 0.9, fov, { cut: true, speed: 1, range: 20 });
+    shoot(s, [], [], d0, dir, [2.2, -2.2, 1.8, -1.8, 2.6, -2.6], p ? 9 + sd * 1.1 : 7 + sd * 1.2, p ? 5.2 : 4.2, 0.9, fov, { cut: true, speed: 1, range: 20 });
   };
-  if (u.magic) {
-    for (const x of fa) x.play('Spell_Simple_Shoot', { once: true, fade: 0.08 });
-    await wait(0.14);
-    play('blast');
-    const o = at(a0, 1.5).addScaledVector(dir, 1), e = at(d0, 0.9), ball = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(7) }));
-    s.world.scene.add(ball);
-    let cut = false;
-    await tween(flight, k => {
-      ball.position.lerpVectors(o, e, k);
-      ball.position.y += Math.sin(k * Math.PI) * 3;
-      s.fx.trail(ball.position, col, 0.9);
-      s.fx.trail(ball.position, col, 0.6);
-      s.fx.light(ball.position, col, 34);
-      if (!cut && k > 0.6) { cut = true; cutTo(); }
-    });
-    s.world.scene.remove(ball);
-    ball.geometry.dispose();
-    ball.material.dispose();
-    play('blast');
-    s.flash(0.16);
-    s.rig.trauma = 1;
-    s.fx.shock(d0, col);
-    s.fx.sparks(e, V(0, 1, 0), 70, col);
-    s.fx.puff(d0, 16);
-    for (const x of fd) {
-      const r: Res = dead.includes(x) ? 'dead' : hurt.includes(x) ? 'hurt' : 'parry', d = at(x.pos, 0).sub(at(d0, 0));
-      if (d.length() < 0.3) d.copy(dir);
-      land(x, r, d.normalize());
-      if (r === 'parry') x.knock(d, 0.4);
-    }
-    if (f.dead) { clock.scale = 0.4; await wait(0.35); clock.scale = 1; }
-    await wait(1.5);
-  } else {
+  {
     const shots = aims.map(async ([x, res], i) => {
       const by = fa[i % fa.length];
       await wait(R(0, 0.55) + Math.floor(i / fa.length) * 0.6);
       by.play('Pistol_Shoot', { once: true, fade: 0.05 });
-      play('shot');
+      play('arbalete');
       const o = at(by.pos, 1.5).addScaledVector(dir, 0.9), e = at(x.pos, res === 'parry' ? R(0.5, 1.5) : 1.3), d = at(x.pos, 0).sub(at(by.pos, 0)).normalize(), b = quarrel();
       s.world.scene.add(b);
       b.quaternion.setFromUnitVectors(V(0, 1, 0), e.clone().sub(o).normalize());
@@ -448,7 +442,164 @@ function quarrel() {
   return bolt.clone();
 }
 
-// ---------------------------------------------------------------- 4. La marche
+// ---------------------------------------------------------------- 4. La magie
+/** Le lanceur rassemble sa puissance : le cercle se trace, les orbes naissent et tournent de plus en plus vite. */
+async function gather(s: Stage, all: Fighter[], by: Fighter, to: THREE.Vector3, col: string, n: number, sound: 'charge' | 'ames' | 'soin') {
+  const p = s.rig.portrait, o = at(by.pos, 0), dir = at(to, 0).sub(o).normalize(), time = 2;
+  by.lookAt(to, true);
+  by.play('Spell_Simple_Idle_Loop', { fade: 0 });
+  s.world.clear(o, o, 4);
+  s.world.focusShadow(o.x, o.z, 7);
+  shoot(s, all, [by], o, dir, [0.55, -0.55, 0.9, -0.9], p ? 10.5 : 8, 2.6, 1.9, p ? 46 : 40, { cut: true, speed: 0.8, range: 9 });
+  s.rig.toPos.lerp(s.rig.toLook, 0.22);
+  s.fade(false);
+  play(sound);
+  void s.magic.circle(o, 3, col, time + 1.4);
+  const orbs = Array.from({ length: n }, () => undefined as ReturnType<Magic['orb']> | undefined), seat = (i: number, t: number) => { const a = i / n * Math.PI * 2 + t * t * 2.6; return o.clone().add(V(Math.cos(a) * (1.55 - t * 0.2), 2.5 + Math.sin(a * 2 + t * 3) * 0.16 + t * 0.3, Math.sin(a) * (1.55 - t * 0.2))); };
+  let m = 0;
+  await tween(time, k => {
+    const t = k * time;
+    for (let i = 0; i < n; i++) {
+      if (!orbs[i] && t > 0.35 + i * 0.16) { orbs[i] = s.magic.orb(seat(i, t), 0.27, col); s.fx.sparks(seat(i, t), V(0, 1, 0), 6, col, 0.3); }
+      if (orbs[i]) { orbs[i]!.mesh.position.copy(seat(i, t)); if (Math.random() < 0.5) s.fx.trail(seat(i, t), col, 0.16); }
+    }
+    while (m < t * 34) { // poussière de lumière aspirée en spirale
+      m++;
+      const a = Math.random() * 6.28, r = R(1.8, 3.2), q = o.clone().add(V(Math.cos(a) * r, R(0, 0.5), Math.sin(a) * r));
+      s.fx.glow.add(q, V(-Math.cos(a) * r * 0.8 - Math.sin(a) * 2.2, R(1, 2.4), -Math.sin(a) * r * 0.8 + Math.cos(a) * 2.2), R(0.7, 1.2), R(0.06, 0.16), col, 3.5);
+    }
+    s.fx.light(at(o, 2.6), col, 6 + k * 18);
+  });
+  return { orbs: orbs.filter(Boolean) as ReturnType<Magic['orb']>[], dir };
+}
+
+export async function spell(s: Stage, A: Squad, D: Squad, f: Fight) {
+  const fa = s.wake(A), fd = s.wake(D), all = [...fa, ...fd], by = fa[0], col = def(A).color ?? '#ffffff', fire = !A.side, p = s.rig.portrait, d0 = at(mean(fd), 0), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
+  for (const x of fd) { x.lookAt(by.pos, true); x.idle(0); }
+  s.world.clear(d0, d0, sd + 3);
+  const { orbs, dir } = await gather(s, all, by, d0, col, Math.min(7, f.dice.length), fire ? 'charge' : 'ames');
+
+  // chaque orbe connaît sa cible : d'abord ceux qui résistent, les coups décisifs pour la fin
+  const dead = fd.slice().sort(() => Math.random() - 0.5).slice(0, f.dead), hurt = fd.filter(x => !dead.includes(x)).slice(0, f.hurt), rest = fd.filter(x => !dead.includes(x) && !hurt.includes(x));
+  const aims: [Fighter, Res][] = [...hurt.map(x => [x, 'hurt'] as [Fighter, Res]), ...dead.map(x => [x, 'dead'] as [Fighter, Res])];
+  while (aims.length < orbs.length) aims.unshift([pick(rest.length ? rest : fd), 'parry']);
+
+  // le lancer, vu par-dessus l'épaule ; la caméra lève les yeux avec les comètes
+  by.play('Spell_Simple_Shoot', { once: true, fade: 0.08 });
+  play('lance');
+  const o = at(by.pos, 0), far = o.distanceTo(d0), flight = THREE.MathUtils.clamp(far / 15, 1.15, 1.9), side = turn(dir, Math.PI / 2);
+  s.rig.shot(at(o, 4.4).addScaledVector(turn(dir, Math.PI * 0.87), p ? 11 : 8.5), at(d0, 1).lerp(at(o, 1), 0.3).setY(fire ? 4.5 : 2), p ? 54 : 44, { cut: true, range: 70, speed: 1.4 });
+  s.rig.toLook.copy(at(d0, 1));
+  s.world.clear(s.rig.toPos, o, 2);
+  s.world.focusShadow((o.x + d0.x) / 2, (o.z + d0.z) / 2, far / 2 + 7);
+  s.fx.sparks(at(o, 2.6), dir, 30, col, 1);
+  s.rig.trauma = 0.35;
+
+  const land = (x: Fighter, res: Res, last: boolean) => {
+    const g = at(x.pos, 0), d = g.clone().sub(at(d0, 0));
+    if (d.length() < 0.3) d.copy(dir);
+    d.normalize();
+    s.fx.light(at(g, 1.4), col, res === 'parry' ? 18 : 36);
+    void s.magic.wave(g, res === 'parry' ? 2 : 3.6, col, 0.7);
+    play(fire ? 'feu' : 'spectre', res === 'parry' ? 0.55 : 1);
+    if (res === 'parry') { // l'orbe éclate sur le bouclier, ou à côté
+      s.fx.sparks(at(g, 1.5), V(0, 1, 0), 22, col, 0.6);
+      if (x.def.defend === 'shield') play('bouclier');
+      x.knock(d, 0.3);
+      return;
+    }
+    s.rig.trauma = last ? 1 : 0.6;
+    s.fx.sparks(at(g, 1), V(0, 1.4, 0), 40, col, 1);
+    s.fx.puff(g, 7, fire ? '#4a3b30' : '#2f4a3c');
+    if (last) s.flash(0.14);
+    if (fire) {
+      void s.magic.fire(g, 1.15, 5, col, 1.4);
+      if (res === 'dead') die(s, x, d); else { voice(x, false); x.play('Hit_Knockback', { once: true, fade: 0.05 }); x.knock(d, 0.8); }
+    } else { // les âmes jaillissent du sol et soulèvent leur proie
+      void s.magic.light(g, 1.1, 6.5, col, 1.6);
+      s.fx.motes(at(g, 0.2), 26, col, 0.8);
+      x.busy++;
+      x.play('Hit_Chest', { once: true, fade: 0.08, speed: 0.5 });
+      void tween(0.6, k => { x.pos.y = 1.5 * Math.sin(k * Math.PI / 2); s.fx.trail(at(x.pos, x.pos.y + 1), col, 0.3); }).then(() => tween(0.2, k => { x.pos.y = 1.5 * (1 - k * k); })).then(() => {
+        x.pos.y = 0; x.busy--;
+        s.fx.puff(g, 8, '#2f4a3c');
+        if (res === 'dead') die(s, x, d); else { voice(x, false); x.play('Hit_Knockback', { once: true, fade: 0.05 }); }
+      });
+    }
+  };
+  const gap = orbs.length > 1 ? 0.2 : 0;
+  const all2 = orbs.map(async (orb, i) => {
+    const a = orb.mesh.position.clone(), [x, res] = aims[i], lane = side.clone().multiplyScalar(((i % 2) * 2 - 1) * (1.2 + i * 0.5));
+    await wait(i * gap);
+    const from = a.clone();
+    let old = from.clone();
+    await tween(flight, k => {
+      const to = at(x.pos, fire ? 0.6 : 1.1), e = k * k * 0.35 + k * 0.65;
+      // le feu monte haut puis s'abat ; les âmes serpentent au ras du sol
+      const q = fire ? arc(from, to, 8 + i * 0.5, lane, e) : from.clone().lerp(to, e).addScaledVector(side, Math.sin(e * Math.PI * 3 + i * 2) * 1.7 * Math.sin(e * Math.PI)).setY(THREE.MathUtils.lerp(from.y, to.y, e) - Math.sin(e * Math.PI) * 1.2 + Math.sin(e * 14 + i) * 0.25);
+      orb.mesh.position.copy(q);
+      orb.mesh.scale.setScalar(0.27 + 0.13 * k);
+      for (let n = 0; n < 3; n++) s.fx.trail(old.clone().lerp(q, n / 3), col, 0.42);
+      old = q;
+      s.fx.light(q, col, 16);
+    });
+    s.magic.remove(orb);
+    land(x, res, i === orbs.length - 1);
+  });
+  // ceux d'en face voient tomber le ciel
+  await wait(flight * 0.5);
+  const fov = p ? 50 : 42;
+  s.world.focusShadow(d0.x, d0.z, sd + 7);
+  shoot(s, [], [], d0, dir, [2.3, -2.3, 1.9, -1.9, 2.7, -2.7], p ? 12 + sd * 1.1 : 9 + sd * 1.2, p ? 5 : 4, 1.8, fov, { cut: true, speed: 0.9, range: 26 });
+  s.rig.toPos.lerp(s.rig.toLook, 0.12);
+  void s.magic.circle(d0, sd + 1.6, col, flight + 2.2);
+  for (const x of fd) void wait(R(0, 0.25)).then(() => { if (!x.down) x.play(x.def.defend === 'shield' ? 'Idle_Shield_Loop' : x.def.defend === 'parry' ? 'Sword_Block' : 'Crouch_Idle_Loop', { once: x.def.defend === 'parry', fade: 0.16 }); });
+  if (f.dead) void wait(flight * 0.5 + (orbs.length - 1) * gap + 0.04).then(async () => { clock.scale = 0.4; await wait(0.4); clock.scale = 1; });
+  await Promise.all(all2);
+  await wait(1.7);
+  for (const x of fd) if (!x.down) x.guard(0.4);
+  await wait(0.3);
+  await outcome(s, A, D, f);
+}
+
+/** Les soins : une lumière chaude enveloppe les blessés, et les compagnons tombés se relèvent. D a déjà retrouvé ses forces. */
+export async function healing(s: Stage, A: Squad, D: Squad, m: Mend) {
+  const fa = s.wake(A), fd = s.wake(D), by = fa[0], gold = '#ffc766', p = s.rig.portrait, d0 = at(mean(fd), 0), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
+  const raised = m.raised ? fd.slice(-m.raised) : [], eased = fd.filter(x => !raised.includes(x)).slice(0, m.given - m.raised);
+  for (const x of fd) { x.lookAt(by.pos, true); x.idle(0); }
+  for (const x of raised) x.play('LayToIdle', { once: true, fade: 0, speed: 0.0001 });
+  s.world.clear(d0, d0, sd + 3);
+  const { orbs, dir } = await gather(s, [...fa, ...fd], by, d0, gold, Math.max(1, Math.min(6, m.given)), 'soin');
+  by.play('Spell_Simple_Shoot', { once: true, fade: 0.08, speed: 0.8 });
+  const fov = p ? 48 : 42, flight = 1.25, side = turn(dir, Math.PI / 2), goals = [...raised, ...eased];
+  shoot(s, [], [], d0, dir, [2.5, -2.5, 2.1, -2.1], p ? 11 + sd * 1.1 : 8.5 + sd * 1.2, p ? 4.8 : 4, 1.3, fov, { cut: true, speed: 0.7, range: 26 });
+  s.rig.toPos.lerp(s.rig.toLook, 0.2);
+  s.world.focusShadow(d0.x, d0.z, sd + 6);
+  if (m.given) void s.magic.circle(d0, sd + 1.6, gold, 4.4);
+  await Promise.all(orbs.map(async (orb, i) => {
+    const x = goals[i % Math.max(1, goals.length)], from = at(d0, 7).addScaledVector(dir, -6).addScaledVector(side, (i - orbs.length / 2) * 1.4);
+    await wait(i * 0.22);
+    await tween(flight, k => {
+      const to = x ? at(x.pos, 1.2) : at(d0, 3), q = from.clone().lerp(to, ease(k)).addScaledVector(side, Math.sin(k * 7 + i) * 0.8 * (1 - k));
+      orb.mesh.position.copy(q); orb.mesh.scale.setScalar(0.3 * (1 - k * 0.5));
+      s.fx.trail(q, gold, 0.34); s.fx.light(q, gold, 12);
+    });
+    s.magic.remove(orb);
+    if (!x) return;
+    play('releve');
+    void s.magic.light(at(x.pos, 0), 1.25, 5.5, gold, 2.6);
+    void s.magic.wave(at(x.pos, 0), 2.4, gold, 1);
+    for (let n = 0; n < 4; n++) void wait(n * 0.3).then(() => s.fx.motes(at(x.pos, 0.2), 9, n % 2 ? gold : '#fff3d0', 0.8));
+    if (raised.includes(x)) { await wait(0.35); x.play('LayToIdle', { once: true, fade: 0, speed: 1.15 }); }
+    else { x.play('Idle_Shield_Break' in x.body.clips && x.def.defend === 'shield' ? 'Idle_Shield_Loop' : x.def.idle, { fade: 0.3 }); s.fx.light(at(x.pos, 1.5), gold, 30); }
+  }));
+  await wait(raised.length ? 1.9 : 1.3);
+  for (const x of raised) x.idle(0.4);
+  if (!m.given) for (const x of orbs) s.magic.remove(x);
+  await s.result({ title: m.raised ? 'Debout !' : m.given ? 'Soulagés' : 'Sans effet', chips: m.given ? [{ side: A.side, text: D.size > 1 && m.raised ? `${some(m.raised, 'relevé')}` : `+${m.given} ♥` }] : [], help: 'Le médecin soigne ou attaque, mais pas les deux dans le même tour. Les figurines relevées ne comptent plus dans les points de l’adversaire.' }, 3);
+}
+
+// ---------------------------------------------------------------- 5. La marche
 /** L'escouade descend de ses socles et marche vers sa nouvelle place, en contournant les obstacles. */
 export async function march(s: Stage, f: Fighter[], to: { x: number; z: number }[], face: number, walls: { x: number; z: number; r: number }[]) {
   const from = f.map(x => x.pos.clone()), dur = Math.max(0.7, Math.max(...f.map((x, i) => Math.hypot(to[i].x - x.pos.x, to[i].z - x.pos.z))) / 6.4);
@@ -466,7 +617,7 @@ export async function march(s: Stage, f: Fighter[], to: { x: number; z: number }
       }
       if (last.distanceTo(x.pos) > 0.02) x.lookAt(x.pos.clone().addScaledVector(x.pos.clone().sub(last), 10));
       last.copy(x.pos);
-      if (i < 4 && k * dur > n * 0.16) { n++; play('step'); s.fx.puff(x.pos, 2); }
+      if (i < 4 && k * dur > n * 0.16) { n++; play('pas'); s.fx.puff(x.pos, 2); }
     });
     x.lookTo(face);
     x.idle(0.3);

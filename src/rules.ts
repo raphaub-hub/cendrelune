@@ -5,7 +5,8 @@ export const BOARD = { w: 75, d: 100 }, TURNS = 5, CHARGE = 13, STEP = 2.35;
 export interface Squad { id: number; kind: Kind; side: Side; hp: number[]; size: number; x: number; z: number; face: number; moved: boolean; acted: boolean }
 export interface Game { turn: number; side: Side; squads: Squad[]; over?: Side | 2 }
 export interface Disc { x: number; z: number; r: number }
-export interface Fight { ranged: boolean; dice: number[]; need: number; hits: number; back: number[]; backNeed: number; backHits: number; /** figurines perdues et blessées sans mourir, de chaque côté */ dead: number; hurt: number; backDead: number; backHurt: number }
+export interface Fight { ranged: boolean; dice: number[]; need: number; hits: number; back: number[]; backNeed: number; backHits: number; /** figurines perdues et blessées sans mourir, de chaque côté */ dead: number; hurt: number; backDead: number; backHurt: number; /** points de vie perdus */ lost: number; backLost: number }
+export interface Mend { dice: number[]; need: number; hits: number; /** figurines remises debout, et points de vie rendus en tout */ raised: number; given: number }
 
 export const def = (s: Squad) => UNITS[s.kind];
 export const alive = (s: Squad) => s.hp.length > 0;
@@ -65,7 +66,8 @@ export const isRanged = (a: Squad, b: Squad) => !!def(a).range && gap(a, b) > 2;
 function wound(hp: number[], hits: number, dmg: number) {
   const h = hp.slice().sort((a, b) => a - b), max = Math.max(...hp); let dead = 0;
   for (let i = 0; i < hits && h.length; i++) { h[0] -= dmg; if (h[0] <= 0) { h.shift(); dead++; } }
-  return { left: h, dead, hurt: h.length && hits && h[0] < max && dead < hits ? 1 : 0 };
+  const sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
+  return { left: h, dead, lost: sum(hp) - sum(h), hurt: h.length && hits && h[0] < max && dead < hits ? 1 : 0 };
 }
 /** Calcule tout le combat d'avance ; l'écran ne fait ensuite que le raconter. */
 export function fight(a: Squad, b: Squad, rnd = Math.random, forced?: { dice?: number[]; back?: number[] }) {
@@ -73,8 +75,22 @@ export function fight(a: Squad, b: Squad, rnd = Math.random, forced?: { dice?: n
   const dice = forced?.dice ?? Array.from({ length: diceOf(a) }, die), back = ranged ? [] : forced?.back ?? Array.from({ length: Math.ceil(diceOf(b) * 0.6) }, die);
   const hits = dice.filter(v => v >= need).length, backHits = back.filter(v => v >= backNeed).length;
   const w = wound(b.hp, hits, def(a).damage), v = wound(a.hp, backHits, def(b).damage);
-  const f: Fight = { ranged, dice, need, hits, back, backNeed, backHits, dead: w.dead, hurt: w.hurt, backDead: v.dead, backHurt: v.hurt };
+  const f: Fight = { ranged, dice, need, hits, back, backNeed, backHits, dead: w.dead, hurt: w.hurt, backDead: v.dead, backHurt: v.hurt, lost: w.lost, backLost: v.lost };
   return { f, left: w.left, backLeft: v.left };
+}
+const missing = (s: Squad) => s.size * def(s).hp - s.hp.reduce((a, b) => a + b, 0);
+/** Alliés blessés ou diminués que l'unité peut soigner depuis sa place. */
+export const mendable = (g: Game, s: Squad) => (s.acted || !alive(s) || !def(s).heal ? [] : g.squads.filter(o => o !== s && alive(o) && o.side === s.side && missing(o) > 0 && gap(s, o) <= reachOf(s)));
+/** Chaque dé réussi rend un point de vie : d'abord aux blessés, puis il relève un compagnon tombé. */
+export function mend(a: Squad, b: Squad, rnd = Math.random, forced?: number[]): { m: Mend; left: number[] } {
+  const dice = forced ?? Array.from({ length: def(a).heal! }, () => 1 + Math.floor(rnd() * 6)), need = 4, hits = dice.filter(v => v >= need).length, hp = b.hp.slice(), full = def(b).hp;
+  let given = 0, raised = 0;
+  for (let i = 0; i < hits; i++) {
+    const w = hp.findIndex(v => v < full);
+    if (w >= 0) hp[w]++; else if (hp.length < b.size) { hp.push(1); raised++; } else break;
+    given++;
+  }
+  return { m: { dice, need, hits, raised, given }, left: hp };
 }
 export function points(g: Game, side: Side) { // points d'armée détruits chez l'ennemi
   return g.squads.filter(s => s.side !== side).reduce((n, s) => n + (s.size - s.hp.length) * def(s).points, 0);

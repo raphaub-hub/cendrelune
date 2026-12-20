@@ -3,6 +3,10 @@ import { chromium } from 'playwright-core'; import { preview } from 'vite';
 const [,, out, site] = process.argv, port = 4900 + Math.floor(Math.random() * 90), server = site ? null : await preview({ preview: { port, strictPort: true }, logLevel: 'error' }), url = site ?? `http://localhost:${port}/`;
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
 const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+await p.addInitScript(() => { window.sons = 0; const s = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (...a) { window.sons++; return s.apply(this, a); }; });
+const cdp = await p.context().newCDPSession(p), touches = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+const drag = async (from, d) => { await touches('touchStart', from); for (let i = 1; i <= 10; i++) { await touches('touchMove', from.map(([x, y], n) => [x + d[n][0] * i / 10, y + d[n][1] * i / 10])); await p.waitForTimeout(16); } await touches('touchEnd', []); await p.waitForTimeout(500); };
+const view = () => p.evaluate(() => { const r = window.jeu.rig; return { yaw: r.yaw, x: r.focus.x, z: r.focus.z, dist: r.dist }; });
 const log = []; let bytes = 0, shot = 0;
 p.on('pageerror', e => log.push(e.message)); p.on('console', m => { if (m.type() === 'error') log.push(m.text().slice(0, 200)); });
 p.on('response', r => { if (r.status() >= 400) log.push(r.status() + ' ' + r.url()); bytes += +(r.headers()['content-length'] ?? 0); });
@@ -15,12 +19,18 @@ const photo = () => p.screenshot({ path: `${out}/partie${++shot}.png` }), state 
 const ground = async (x, z, y = 0) => { const q = await p.evaluate(([x, y, z]) => { const j = window.jeu, v = j.rig.cam.position.clone().set(x, y, z).project(j.rig.cam); return [(v.x / 2 + 0.5) * innerWidth, (0.5 - v.y / 2) * innerHeight]; }, [x, y, z]); await p.touchscreen.tap(...q); };
 const mark = i => p.locator('.mark').nth(i).tap({ force: true }), calm = () => p.waitForFunction(() => window.jeu.state === 'play', null, { timeout: 40000 });
 await p.tap('#start'); await p.waitForTimeout(2600); await photo(); await fps('table entière');
+let v0 = await view(); await drag([[200, 420]], [[120, 0]]); let v1 = await view(); ok('un doigt fait tourner', Math.abs(v1.yaw - v0.yaw) > 0.3 && v1.x === v0.x && v1.dist === v0.dist);
+await drag([[150, 420], [250, 420]], [[0, 100], [0, 100]]); v0 = await view(); ok('deux doigts déplacent', Math.hypot(v0.x - v1.x, v0.z - v1.z) > 5 && Math.abs(v0.yaw - v1.yaw) < 1e-6 && Math.abs(v0.dist / v1.dist - 1) < 0.12);
+await drag([[180, 420], [220, 420]], [[-60, 0], [60, 0]]); v1 = await view(); ok('écarter les doigts zoome', v1.dist < v0.dist * 0.6); await p.tap('#back'); await p.waitForTimeout(1200);
 await mark(1); await p.waitForTimeout(1700); ok('escouade choisie par sa pastille', await p.isVisible('#card')); await photo(); await fps('escouade choisie');
-const a = await squad(1); await ground(a.x - 3, a.z - 7); await p.waitForTimeout(400); ok('marche lancée au doigt', (await state()) === 'film'); await calm();
+const a = await squad(1); await ground(a.x - 3, a.z - 7); await p.waitForTimeout(500); ok('premier appui : place future montrée, rien ne bouge', (await state()) === 'play' && !!(await p.evaluate(() => window.jeu.plan))); await photo(); await ground(a.x - 3, a.z - 7); await p.waitForTimeout(400); ok('marche lancée au doigt', (await state()) === 'film'); await calm();
 const c = await squad(1); ok(`déplacement (${a.x.toFixed(0)},${a.z.toFixed(0)}) → (${c.x.toFixed(0)},${c.z.toFixed(0)})`, c.moved && c.z < a.z); await fps('marche');
 await p.evaluate(([x, z]) => { const j = window.jeu; j.set(6, { x, z }); j.select(1); }, [c.x, c.z - 11]); await p.waitForTimeout(1700); await photo();
-const e = await squad(6); await ground(e.x, e.z, 1.1); await p.waitForTimeout(500); ok('attaque lancée en touchant l’ennemi', (await state()) === 'film'); await calm(); await fps('mêlée de 22');
+const e = await squad(6); await ground(e.x, e.z, 1.1); await p.waitForTimeout(500); ok('attaque lancée en touchant l’ennemi', (await state()) === 'film'); await p.waitForSelector('#banner.result .ask', { timeout: 9000 }); await p.waitForTimeout(400); await p.tap('.ask'); await p.waitForTimeout(5000); ok('le « ? » explique et arrête le temps', await p.isVisible('.help')); await photo(); await p.tap('.ask'); await p.waitForTimeout(900); ok('refermer le « ? » continue', !(await p.isVisible('.help')));
+await calm(); await fps('mêlée de 22');
 await p.waitForTimeout(800); await photo(); ok('une seule attaque par tour', (await squad(1)).acted);
+const hurt = await squad(1); if (hurt.hp.length < 10) { await p.evaluate(([x, z]) => { const j = window.jeu; j.set(4, { x: x + 3, z: z + 14 }); j.select(4); }, [hurt.x, hurt.z]); await p.waitForTimeout(1700); await mark(1); await p.waitForTimeout(400); ok('soin : premier appui désigne', (await state()) === 'play'); await mark(1); await p.waitForTimeout(400); ok('soin : deuxième appui soigne', (await state()) === 'film'); await calm(); console.log('      annonce :', await p.textContent('#hint')); await fps('soin'); ok('soldats relevés ou ratés : ' + hurt.hp.length + ' → ' + (await squad(1)).hp.length, (await squad(1)).hp.length >= hurt.hp.length); }
+ok('sons joués : ' + (await p.evaluate(() => window.sons)), (await p.evaluate(() => window.sons)) > 60);
 await p.tap('#end'); await p.waitForTimeout(2200); ok('la main passe aux morts', (await p.evaluate(() => window.jeu.game.side)) === 1); await photo();
 await mark(6); await p.waitForTimeout(1500); const t1 = Date.now(), v = await squad(1), w = await squad(6);
 if (v.hp.length && w.hp.length) { await p.evaluate(() => { window.jeu.attack(6, 1); }); await p.waitForTimeout(1000); await p.tap('#skip'); await calm(); ok(`scène passée en ${((Date.now() - t1 - 1000) / 1000).toFixed(1)} s`, Date.now() - t1 < 5000); await photo(); }

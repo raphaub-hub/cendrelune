@@ -60,7 +60,7 @@ export class Dice {
         m.position.copy(start);
         all.push(tween(1.1 + (i % 6) * 0.07 + n * 0.15 + R() * 0.15, k => {
           m.position.lerpVectors(start, end, easeOut(k));
-          while (next < hits.length - 1 && k >= hits[next]) { next++; play('die'); }
+          while (next < hits.length - 1 && k >= hits[next]) { next++; play('de'); }
           const a = next ? hits[next - 1] : 0, b = hits[next], u = THREE.MathUtils.clamp((k - a) / (b - a), 0, 1), h = next ? [0, 1.5, 0.65, 0.22, 0.05][next] * 4 * u * (1 - u) : start.y * (1 - u * u), spin = (1 - k) ** 1.6;
           m.position.y = tray.y + SIZE / 2 + Math.max(0, h) + Math.min(0.2, spin * 0.5);
           m.quaternion.copy(q.setFromAxisAngle(axis, -turns * spin)).multiply(rest);
