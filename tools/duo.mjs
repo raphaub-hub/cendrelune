@@ -1,7 +1,8 @@
-// Partie à deux téléphones, simulée par deux pages du même navigateur reliées sans réseau : node tools/duo.mjs [dossier captures]
+// Partie à deux téléphones, simulée par deux pages du même navigateur : node tools/duo.mjs [dossier captures] [url]
+// Sans url, les pages se parlent sans réseau ; avec l'url du site, par la vraie liaison internet.
 // Vérifie que les coups passent d'un côté à l'autre et que les deux parties restent identiques.
 import { chromium } from 'playwright-core'; import { preview } from 'vite';
-const [,, out] = process.argv, port = 4800 + Math.floor(Math.random() * 90), server = await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
+const [,, out, site] = process.argv, port = 4800 + Math.floor(Math.random() * 90), server = site ? null : await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
 const room = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join(''), log = [], ok = (n, v) => { console.log(v ? 'OK   ' : 'ÉCHEC', n); if (!v) fails++; };
 let fails = 0;
@@ -9,7 +10,7 @@ const ctx = await b.newContext({ viewport: { width: 360, height: 740 }, deviceSc
 const open = async name => {
   const p = await ctx.newPage();
   p.on('pageerror', e => log.push(name + ' ' + e.message)); p.on('console', m => { if (m.type() === 'error') log.push(name + ' ' + m.text().slice(0, 200)); });
-  await p.goto(`http://localhost:${port}/?mesure&local=${room}`); await p.waitForSelector('#start:not([disabled])', { timeout: 60000 });
+  await p.goto(site ? `${site}?mesure` : `http://localhost:${port}/?mesure&local=${room}`); await p.waitForSelector('#start:not([disabled])', { timeout: 60000 });
   return p;
 };
 const A = await open('hôte'), B = await open('invité');
@@ -79,5 +80,5 @@ await you.tap('#end'); ok('retour de la main', await settle()); await same('mêm
 console.log('      tour', await J(A, () => window.jeu.game.turn), '· à', await J(A, () => window.jeu.game.side ? 'Morts' : 'Vivants'));
 if (out) await me.screenshot({ path: `${out}/duo4.png` });
 console.log('erreurs :', log.length ? log.join('\n') : 'aucune');
-await b.close(); await server.close();
+await b.close(); await server?.close();
 process.exit(fails || log.length ? 1 : 0);
