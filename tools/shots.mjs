@@ -1,34 +1,40 @@
-// Captures de contrôle : node tools/shots.mjs <dossier> [portrait|paysage] [scène]
+// Captures de contrôle, réunies en une planche : node tools/shots.mjs <sortie.png> <portrait|paysage> <scène>
+// scènes : table | marche | combat:<attaquant>-<cible>[:dés[:riposte]]  (ex. combat:1-6:6656412345:5512)
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
-const [,, out, shape = 'portrait', scene = 'table'] = process.argv;
-const port = 4300 + Math.floor(Math.random() * 600);
-const server = await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
+const [,, out, shape = 'portrait', scene = 'table'] = process.argv, every = +(process.env.PAS ?? 0.5), cols = +(process.env.COLS ?? 7), full = process.env.SEUL?.split(',').map(Number);
+const port = 4300 + Math.floor(Math.random() * 600), server = await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const size = shape === 'portrait' ? { width: 390, height: 844 } : { width: 844, height: 390 };
-const p = await b.newPage({ viewport: size, deviceScaleFactor: 1.5, isMobile: true, hasTouch: true });
-const bad = [];
-p.on('console', m => { if (['error', 'warning'].includes(m.type())) bad.push(m.text().slice(0, 600)); });
-p.on('pageerror', e => bad.push('PAGE ' + e.message));
+const p = await b.newPage({ viewport: size, deviceScaleFactor: +(process.env.DPR ?? 1), isMobile: true, hasTouch: true }), bad = [], im = [];
+p.on('console', m => { if (m.type() === 'log') console.log('  ', m.text()); if (['error', 'warning'].includes(m.type())) bad.push(m.text().slice(0, 700)); });
+p.on('pageerror', e => bad.push('PAGE ' + e.message + (e.stack ?? '').slice(0, 300)));
+const t0 = Date.now();
 await p.goto(`http://localhost:${port}/?test`);
-await p.waitForFunction(() => window.jeu, null, { timeout: 40000 }).catch(() => bad.push('jeu non démarré'));
-let n = 0;
-const snap = async name => p.screenshot({ path: `${out}/${shape.slice(0, 2)}_${scene}_${String(n++).padStart(2, '0')}${name ? '_' + name : ''}.png` });
-const step = s => p.evaluate(s => window.jeu.step(s), s);
-if (!bad.length || await p.evaluate(() => !!window.jeu)) {
-  console.log(await p.evaluate(() => { const g = window.jeu.renderer.getContext(), e = g.getExtension('WEBGL_debug_renderer_info'); return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : '?'; }));
+await p.waitForFunction(() => window.jeu, null, { timeout: 45000 }).catch(() => bad.push('jeu non démarré'));
+const snap = async n => im.push([n, await p.screenshot({ type: 'jpeg', quality: 88 })]), step = s => p.evaluate(s => window.jeu.step(s), s);
+if (await p.evaluate(() => !!window.jeu)) {
+  console.log('prêt en', ((Date.now() - t0) / 1000).toFixed(1), 's');
+  if (scene === 'table' || scene === 'accueil') { await step(0.3); await snap('accueil'); }
+  await p.click('#start'); await p.waitForTimeout(650); await step(0.8);
   if (scene === 'table') {
-    await step(0.5); await snap('intro');
-    await p.click('#start'); await p.waitForTimeout(700); await step(3); await snap('table');
-    for (const i of [0, 4]) { await p.evaluate(i => window.jeu.select(window.jeu.minis[i]), i); await step(2); await snap('unite'); }
-    await p.evaluate(() => window.jeu.chooseTarget()); await step(2); await snap('cible');
+    await snap('annonce'); await step(2); await snap('table');
+    for (const i of [1, 0, 3]) { await p.evaluate(i => window.jeu.select(i), i); await step(2); await p.waitForTimeout(300); await snap('escouade ' + i); }
+    await p.evaluate(() => { const j = window.jeu; j.set(6, { x: 2, z: 13 }); j.select(1); }); await step(1.5); await snap('cible');
+    await p.evaluate(() => { const j = window.jeu; j.next(); }); await step(2.6); await snap('tour des morts');
+  } else if (scene === 'accueil') { await step(2); await snap('table');
+  } else if (scene === 'marche') {
+    await p.evaluate(() => { const j = window.jeu; j.select(1); }); await step(1.5); await snap('0');
+    await p.evaluate(() => { void window.jeu.moveTo(1, -8, 14); }); for (let i = 0; i < 9; i++) { await step(0.35); await snap('m' + i); }
   } else {
-    const [a, t, ...roll] = scene.split('-').map(Number); // ex. 0-4-5-5-6
-    await p.click('#start'); await p.waitForTimeout(700);
-    await p.evaluate(([a, t, roll]) => { const j = window.jeu; j.select(j.minis[a]); j.chooseTarget(); void j.fight(j.minis[t], roll); }, [a, t, roll]);
-    for (let i = 0; i < 44; i++) { await step(0.25); await p.waitForTimeout(60); await snap(); if (await p.evaluate(() => window.jeu.state) !== 'film') break; }
+    const [, who, dice, back] = scene.split(':'), [a, t] = who.split('-').map(Number), L = s => s?.split('').map(Number);
+    await p.evaluate(([a, t, dice, back, gap]) => { const j = window.jeu, g = j.game.squads; j.set(a, { x: 0, z: g[a].side ? -gap : gap }); j.set(t, { x: 1, z: g[t].side ? -gap : gap }); for (const s of g) if (s.id !== a && s.id !== t && Math.hypot(s.x, s.z) < 20) j.set(s.id, { x: s.x + 25 * Math.sign(s.x || 1) }); void j.attack(a, t, { dice, back }); }, [a, t, L(dice), L(back), +(process.env.ECART ?? 9)]);
+    for (let i = 0; i < 70; i++) { await step(every); await p.waitForTimeout(30); if (i * every >= +(process.env.DE ?? 0)) await snap((i * every).toFixed(1)); if (await p.evaluate(() => window.jeu.state) !== 'film' || i * every > +(process.env.A ?? 60)) break; }
   }
-  console.log(JSON.stringify(await p.evaluate(() => { const r = window.jeu.renderer; r.info.autoReset = false; r.info.reset(); return window.jeu.step(0.03).then(() => ({ calls: r.info.render.calls, tris: r.info.render.triangles })); })));
+  console.log(JSON.stringify(await p.evaluate(() => { const r = window.jeu.renderer; r.info.autoReset = false; r.info.reset(); return window.jeu.step(0.03).then(() => ({ appels: r.info.render.calls, triangles: r.info.render.triangles })); })));
 }
-console.log(bad.length ? [...new Set(bad)].join('\n') : 'aucune erreur');
+console.log(bad.length ? [...new Set(bad)].slice(0, 6).join('\n') : 'aucune erreur');
+const keep = full ? im.filter((_, i) => full.includes(i)) : im, q = await b.newPage({ viewport: { width: 1560, height: 600 } });
+await q.setContent(`<body style="margin:0;background:#333;display:grid;grid-template-columns:repeat(${cols},1fr);gap:4px;font:12px sans-serif;color:#fff">` + keep.map(([n, i]) => `<div><img style="width:100%;display:block" src="data:image/jpeg;base64,${i.toString('base64')}">${n}</div>`).join(''));
+await q.screenshot({ path: out, fullPage: true });
 await b.close(); await server.close(); process.exit(0);

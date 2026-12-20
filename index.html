@@ -11,22 +11,25 @@
 </head>
 <body>
   <canvas id="view"></canvas>
-  <div id="pops"></div>
+  <div id="marks" hidden></div>
   <div id="fade"></div>
   <div id="bars"><i></i><i></i></div>
   <header id="top" hidden>
-    <button id="back" class="round" aria-label="Revenir à la table" hidden>←</button>
-    <span></span>
-    <button id="reset" class="round" aria-label="Remettre les figurines en place">↺</button>
+    <button id="back" class="round" aria-label="Voir toute la table" hidden>←</button>
+    <p id="status"><b id="turn"></b><span id="score" aria-label="Points détruits, vivants contre morts"></span></p>
     <button id="mute" class="round" aria-label="Couper ou remettre le son">♪</button>
   </header>
   <div id="banner" role="status"></div>
-  <p id="hint" role="status"></p>
-  <section id="card" hidden>
-    <div class="who"><h2></h2><span class="hp"></span></div>
-    <p class="lore"></p>
-    <button id="attack" class="main">Attaquer</button>
-  </section>
+  <div id="dock">
+    <p id="hint" role="status"></p>
+    <section id="card" hidden>
+      <div class="who"><h2></h2><span class="count"></span></div>
+      <p class="lore"></p>
+      <dl></dl>
+    </section>
+    <button id="end" class="main" hidden>Fin du tour</button>
+  </div>
+  <button id="skip" hidden>Passer ⏭</button>
   <section id="intro">
     <h1>Cendrelune</h1>
     <p>La nuit est tombée sur l’abbaye. Les morts, eux, se relèvent.</p>

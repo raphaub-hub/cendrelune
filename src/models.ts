@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { DEPLOY, type Kind } from './units';
 
@@ -19,10 +20,11 @@ export function rimLight(m: THREE.MeshStandardMaterial, strength = 1) {
           outgoingLight+=rimCol*fr*(.25+.75*saturate(normal.y+.35)); }
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => 'rim' + strength;
+  m.customProgramCacheKey = () => 'rim';
 }
 
 export async function loadAll(progress: (k: number) => void) {
+  await MeshoptSimplifier.ready;
   const kinds = [...new Set(DEPLOY.map(d => d[0]))], maps = ['boue', 'paves', 'cendre', 'table'].flatMap(n => [n, n + '_n']);
   const total = kinds.length + maps.length + 2;
   let n = 0;
@@ -77,10 +79,60 @@ export function prop(name: string) {
   g.add(o);
   return g;
 }
+export function propParts(name: string) { if (!props[name]) throw new Error('Décor inconnu : ' + name); const l: THREE.Mesh[] = []; props[name].updateMatrixWorld(true); props[name].traverse(o => { if ((o as THREE.Mesh).isMesh) l.push(o as THREE.Mesh); }); return l; }
 export function propMesh(name: string) { let m!: THREE.Mesh; props[name].traverse(o => { if ((o as THREE.Mesh).isMesh) m = o as THREE.Mesh; }); props[name].updateMatrixWorld(true); return m; }
 
-export function character(kind: Kind) {
+/** Version allégée d'une forme : mêmes points, moins de triangles. `keep` = part gardée. */
+const lods = new Map<string, THREE.BufferGeometry>();
+export function lighter(g: THREE.BufferGeometry, keep: number) {
+  if (keep >= 1 || !g.index) return g;
+  const key = g.uuid + keep, had = lods.get(key);
+  if (had) return had;
+  const p = g.attributes.position, P = new Float32Array(p.count * 3), v = new THREE.Vector3(), I = new Uint32Array(g.index.array);
+  for (let i = 0; i < p.count; i++) v.fromBufferAttribute(p, i).toArray(P, i * 3);
+  const [idx] = MeshoptSimplifier.simplify(I, P, 3, Math.max(36, Math.floor((I.length * keep) / 3) * 3), 0.2), out = new THREE.BufferGeometry();
+  for (const k in g.attributes) out.setAttribute(k, g.attributes[k]);
+  out.setIndex(new THREE.BufferAttribute(p.count > 65535 ? idx : new Uint16Array(idx), 1));
+  out.boundingSphere = g.boundingSphere; out.boundingBox = g.boundingBox;
+  lods.set(key, out);
+  return out;
+}
+
+export function character(kind: Kind, detail = 1) {
   const c = chars[kind]!, root = cloneSkinned(c.scene) as THREE.Object3D, bones: Record<string, THREE.Object3D> = {};
-  root.traverse(o => { bones[o.name] = o; o.frustumCulled = false; });
+  root.traverse(o => { bones[o.name] = o; o.frustumCulled = false; const m = o as THREE.Mesh; if (m.isMesh) m.geometry = lighter(m.geometry, detail); });
   return { root, bones, clips: c.clips };
+}
+
+export interface Statue { geo: THREE.BufferGeometry; mat: THREE.Material }
+/** Fige une pose en une forme simple, dessinable en série : c'est ce qui permet des dizaines de figurines à l'écran. */
+export function statue(kind: Kind, clip: string, time: number, keep: number): Statue[] {
+  const { root, clips } = character(kind, keep), mx = new THREE.AnimationMixer(root), a = mx.clipAction(clips[clip]);
+  a.play(); a.time = time; mx.update(0); root.updateMatrixWorld(true);
+  const out: Statue[] = [], v = new THREE.Vector3(), n = new THREE.Vector3(), w = new THREE.Vector3();
+  root.traverse(o => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isMesh) return;
+    if (m.isSkinnedMesh) m.skeleton.update();
+    const g = m.geometry, idx = g.index!.array, map = new Map<number, number>(), I: number[] = [], P: number[] = [], N: number[] = [], U: number[] = [], uv = g.attributes.uv, nrm = g.attributes.normal, pos = g.attributes.position;
+    for (const i of idx) {
+      let j = map.get(i);
+      if (j === undefined) {
+        map.set(i, (j = map.size));
+        v.fromBufferAttribute(pos, i); n.fromBufferAttribute(nrm, i).normalize();
+        // la normale suit la peau : on déplace un second point juste au-dessus du premier
+        const e = m.isSkinnedMesh ? 0.01 / (new THREE.Vector3().setFromMatrixScale(m.bindMatrix).x || 1) : 0.01; w.copy(v).addScaledVector(n, e);
+        if (m.isSkinnedMesh) { m.applyBoneTransform(i, v); m.applyBoneTransform(i, w); }
+        v.applyMatrix4(m.matrixWorld); w.applyMatrix4(m.matrixWorld).sub(v).normalize();
+        P.push(v.x, v.y, v.z); N.push(w.x, w.y, w.z); U.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
+      }
+      I.push(j);
+    }
+    const b = new THREE.BufferGeometry();
+    b.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); b.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(N.map(x => Math.round(x * 127))), 3, true)); b.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    b.setIndex(I);
+    out.push({ geo: b, mat: m.material as THREE.Material });
+  });
+  mx.uncacheRoot(root);
+  return out;
 }

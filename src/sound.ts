@@ -1,4 +1,5 @@
 // Tous les sons sont fabriqués par le navigateur : aucun fichier à télécharger.
+import { clock } from './clock';
 let ctx: AudioContext | null = null, out: GainNode, noiseBuf: AudioBuffer;
 export const sound = { muted: false };
 export function startAudio() {
@@ -40,6 +41,15 @@ const bank = {
   charge: () => { tone(0, 1.1, 110, 660, 0.2, 'sawtooth'); tone(0, 1.1, 165, 990, 0.12); },
   blast: () => { tone(0, 0.8, 190, 28, 1); noise(0, 0.7, 'lowpass', 1500, 1, 0.9); tone(0.02, 0.5, 900, 180, 0.15, 'sawtooth'); },
   drum: () => { tone(0, 0.6, 92, 40, 0.8); noise(0, 0.08, 'lowpass', 500, 1, 0.35); },
+  horn: () => { for (const [m, v] of [[1, 0.16], [1.5, 0.09], [2.01, 0.06]]) { tone(0, 0.35, 98 * m, 130 * m, v, 'sawtooth'); tone(0.3, 0.9, 131 * m, 129 * m, v, 'sawtooth'); } },
   win: () => [0, 4, 7, 12].forEach((n, i) => tone(i * 0.13, 1.1, 220 * 2 ** (n / 12), 220 * 2 ** (n / 12), 0.2, 'triangle')),
 };
-export function play(name: keyof typeof bank) { if (ctx && !sound.muted && ctx.state === 'running') bank[name](); }
+// dans une mêlée, vingt épées frappent à la fois : on limite la cadence de chaque son pour garder un bruit net
+const lastAt: Partial<Record<keyof typeof bank, number>> = {};
+export function play(name: keyof typeof bank) {
+  if (!ctx || sound.muted || clock.turbo || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  if (t - (lastAt[name] ?? -1) < (name === 'step' || name === 'die' ? 0.05 : 0.08)) return;
+  lastAt[name] = t;
+  bank[name]();
+}

@@ -38,38 +38,42 @@ export class Dice {
   warm() { this.clear(); for (const set of this.sets) { const m = new THREE.Mesh(this.geo, set); m.position.y = -4; m.frustumCulled = false; this.scene.add(m); this.meshes.push(m); } }
   clear() { for (const m of this.meshes) this.scene.remove(m); this.meshes = []; }
 
-  /** Lance les dés vers `to`. Le résultat est déjà connu : le mouvement est construit pour finir dessus. */
-  async roll(values: number[], side: number, from: THREE.Vector3, to: THREE.Vector3, gap = 1.6) {
+  /** Lance les dés de chaque camp dans le plateau. Le résultat est déjà connu : le mouvement est construit pour finir dessus. */
+  async roll(groups: { values: number[]; side: number; need: number }[], tray: { x: number; y: number; z: number; w: number; d: number }) {
     this.clear();
-    const dir = to.clone().sub(from).setY(0).normalize(), right = new THREE.Vector3(-dir.z, 0, dir.x);
-    await Promise.all(values.map((v, i) => {
-      const m = new THREE.Mesh(this.geo, this.sets[side]);
-      m.castShadow = m.receiveShadow = true;
-      this.scene.add(m);
-      this.meshes.push(m);
-      const end = to.clone().addScaledVector(right, (i - (values.length - 1) / 2) * gap).addScaledVector(dir, i % 2 ? 0.6 : -0.4);
-      const start = from.clone().addScaledVector(right, (i - 1) * 0.5);
-      // face voulue vers le haut, avec un angle libre autour de la verticale
-      const up = new THREE.Quaternion().setFromUnitVectors(NORMALS[VALUES.indexOf(v)], new THREE.Vector3(0, 1, 0));
-      const rest = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(dir.x, dir.z) + (Math.random() - 0.5) * 0.9).multiply(up);
-      const axis = right.clone().multiplyScalar(1).add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, 0).multiplyScalar(0.8)).normalize();
-      const q = new THREE.Quaternion(), turns = 9 + Math.random() * 4;
-      const hits = [0.34, 0.6, 0.78, 0.9, 1]; // instants des rebonds
-      let next = 0;
-      return tween(1.25 + i * 0.12, k => {
-        m.position.lerpVectors(start, end, easeOut(k));
-        while (next < hits.length - 1 && k >= hits[next]) { next++; play('die'); }
-        const a = next ? hits[next - 1] : 0, b = hits[next], u = THREE.MathUtils.clamp((k - a) / (b - a), 0, 1);
-        const h = next ? [0, 1.5, 0.65, 0.22, 0.05][next] * 4 * u * (1 - u) : start.y * (1 - u * u);
-        const spin = (1 - k) ** 1.6;
-        m.position.y = SIZE / 2 + Math.max(0, h) + Math.min(0.2, spin * 0.5);
-        m.quaternion.copy(q.setFromAxisAngle(axis, -turns * spin)).multiply(rest);
+    this.ok = [];
+    const all: Promise<void>[] = [], rows = groups.map(g => Math.ceil(g.values.length / 6)), total = rows.reduce((a, b) => a + b, 0) + (groups.length - 1) * 0.6, gap = 1.75;
+    let row = -(total - 1) / 2;
+    groups.forEach((g, n) => {
+      g.values.forEach((v, i) => {
+        const r = Math.floor(i / 6), inRow = Math.min(6, g.values.length - r * 6), m = new THREE.Mesh(this.geo, this.sets[g.side]);
+        m.castShadow = m.receiveShadow = true;
+        this.scene.add(m);
+        this.meshes.push(m);
+        this.ok.push(v >= g.need);
+        const R = Math.random, end = new THREE.Vector3(tray.x + ((i % 6) - (inRow - 1) / 2) * gap + (R() - 0.5) * 0.35, 0, tray.z - (row + r) * gap + (R() - 0.5) * 0.35);
+        const start = new THREE.Vector3(tray.x + (R() - 0.5) * 5, 6 + R() * 2, tray.z + (n ? -1 : 1) * (tray.d / 2 + 2)), dir = end.clone().sub(start).setY(0).normalize(), right = new THREE.Vector3(-dir.z, 0, dir.x);
+        // face voulue vers le haut, avec un angle libre autour de la verticale
+        const up = new THREE.Quaternion().setFromUnitVectors(NORMALS[VALUES.indexOf(v)], new THREE.Vector3(0, 1, 0)), rest = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (R() - 0.5) * 1.1).multiply(up);
+        const axis = right.clone().add(new THREE.Vector3(R() - 0.5, R() - 0.5, 0).multiplyScalar(0.8)).normalize(), q = new THREE.Quaternion(), turns = 9 + R() * 4, hits = [0.34, 0.6, 0.78, 0.9, 1]; // instants des rebonds
+        let next = 0;
+        m.position.copy(start);
+        all.push(tween(1.1 + (i % 6) * 0.07 + n * 0.15 + R() * 0.15, k => {
+          m.position.lerpVectors(start, end, easeOut(k));
+          while (next < hits.length - 1 && k >= hits[next]) { next++; play('die'); }
+          const a = next ? hits[next - 1] : 0, b = hits[next], u = THREE.MathUtils.clamp((k - a) / (b - a), 0, 1), h = next ? [0, 1.5, 0.65, 0.22, 0.05][next] * 4 * u * (1 - u) : start.y * (1 - u * u), spin = (1 - k) ** 1.6;
+          m.position.y = tray.y + SIZE / 2 + Math.max(0, h) + Math.min(0.2, spin * 0.5);
+          m.quaternion.copy(q.setFromAxisAngle(axis, -turns * spin)).multiply(rest);
+        }));
       });
-    }));
+      row += rows[n] + 0.6;
+    });
+    await Promise.all(all);
   }
+  private ok: boolean[] = [];
   /** Fait ressortir les dés qui touchent. */
-  async highlight(ok: boolean[]) {
-    const from = this.meshes.map(m => m.position.y);
-    await tween(0.3, k => this.meshes.forEach((m, i) => { m.scale.setScalar(ok[i] ? 1 + 0.22 * k : 1 - 0.3 * k); m.position.y = from[i] + (ok[i] ? 0.4 * k : 0); }));
+  async highlight() {
+    const from = this.meshes.map(m => m.position.y), ok = this.ok;
+    await tween(0.3, k => this.meshes.forEach((m, i) => { m.scale.setScalar(ok[i] ? 1 + 0.25 * k : 1 - 0.35 * k); m.position.y = from[i] + (ok[i] ? 0.45 * k : -0.1 * k); }));
   }
 }

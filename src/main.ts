@@ -1,26 +1,28 @@
 import * as THREE from 'three';
 import { loadAll, uploadTextures } from './models';
 import { World } from './world';
-import { Mini } from './mini';
-import { DEPLOY } from './units';
+import { Fighter } from './fighter';
+import { banner as makeBanner, Crowd, type Figure } from './crowd';
+import { DEPLOY, SIDES, SIDE_COLORS, type Kind } from './units';
+import { alive, checkOver, def, diceOf, endTurn, fight, gap, isRanged, needed, newGame, place, points, radius, reachOf, settle, targets, TURNS, type Game, type Squad } from './rules';
 import { Rig } from './camera';
 import { Post } from './post';
 import { Fx } from './fx';
 import { Dice } from './dice';
-import { attack, TO_HIT, type Stage } from './battle';
+import { march, melee, throwDice, volley, type Stage } from './combat';
 import { clock, updateClock, wait } from './clock';
 import credits from './credits.json';
 import { play, setMuted, sound, startAudio } from './sound';
 
 const $ = <T extends HTMLElement = HTMLElement>(q: string) => document.querySelector<T>(q)!;
-const test = new URLSearchParams(location.search).has('test');
+const query = new URLSearchParams(location.search), test = query.has('test');
 const canvas = $<HTMLCanvasElement>('#view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene(), rig = new Rig(), post = new Post(renderer);
-let world: World, fx: Fx, dice: Dice, minis: Mini[] = [];
+let world: World, fx: Fx, dice: Dice, crowd: Crowd, game: Game;
 let quality = Math.min(devicePixelRatio || 1, 2), hitFlash = 0, shadowTick = 0;
 
 function resize() {
@@ -38,7 +40,7 @@ let lost = false;
 canvas.addEventListener('webglcontextlost', e => {
   e.preventDefault();
   lost = true;
-  for (const q of ['#card', '#top']) $(q).hidden = true;
+  for (const q of ['#card', '#top', '#marks', '#end']) $(q).hidden = true;
   $('#intro').classList.remove('gone');
   $('#intro p').textContent = 'L’affichage 3D s’est interrompu.';
   const b = $<HTMLButtonElement>('#start');
@@ -49,152 +51,363 @@ canvas.addEventListener('webglcontextlost', e => {
 
 // --- Interface
 const hint = (t: string) => { $('#hint').textContent = t; };
+const fade = (on: boolean) => $('#fade').classList.toggle('on', on || clock.turbo);
+const bars = (on: boolean) => { $('#bars').classList.toggle('on', on); $('#skip').hidden = !on; };
+const banner = (t: string, sub?: string) => {
+  const b = $('#banner');
+  if (!t) { b.classList.remove('on'); return; }
+  b.textContent = t;
+  if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); }
+  b.classList.add('on');
+};
+/** Distance en centimètres, comme sur une vraie table. */
+const cm = (u: number) => `${Math.round(u * 1.5)} cm`;
+
+// --- Figurines : au repos elles sont dessinées en série ; les escouades choisies ou au combat prennent vie
+const pool = new Map<Kind, Fighter[]>();
+/** base : encore sur leurs socles (escouade choisie) ; sinon libres sur le terrain */
+const awake = new Map<number, { f: Fighter[]; base: boolean }>(), hidden = new Set<number>();
+const flags: THREE.Group[] = [];
+function rouse(s: Squad, base: boolean) {
+  const had = awake.get(s.id);
+  if (had && had.base === base) return had.f;
+  if (had) sleep(s);
+  const l = pool.get(s.kind) ?? [];
+  pool.set(s.kind, l);
+  const f = s.hp.map((_, i) => {
+    let x = l.find(x => !x.group.visible);
+    if (!x) { x = new Fighter(s.kind, s.size === 1 ? 0.9 : 0.4); l.push(x); scene.add(x.group); }
+    const p = place(s, i);
+    x.reset(p.x, p.z, s.face, base ? 0.195 : 0);
+    return x;
+  });
+  awake.set(s.id, { f, base });
+  return f;
+}
+function sleep(s: Squad) { for (const f of awake.get(s.id)?.f ?? []) f.group.visible = false; awake.delete(s.id); }
+let nearKey = '';
+const isNear = (s: Squad) => rig.cam.position.distanceTo(new THREE.Vector3(s.x, 0, s.z)) < 46;
+/** Met à jour tout ce qui ne bouge pas : figurines en série, socles, bannières. */
+function refresh() {
+  const figures: Figure[] = [], bases: { side: 0 | 1; x: number; z: number }[] = [];
+  for (const s of game.squads) {
+    const a = awake.get(s.id), out = !alive(s) || hidden.has(s.id), free = !!a && !a.base, flag = flags[s.id];
+    flag.visible = !out && !free;
+    if (out) continue;
+    const near = isNear(s);
+    s.hp.forEach((_, i) => {
+      const p = place(s, i);
+      if (!free) bases.push({ side: s.side, ...p });
+      if (!a) figures.push({ kind: s.kind, ...p, face: s.face + Math.sin(i * 2.3 + s.id) * 0.16, pose: i + s.id, near });
+    });
+    const r = radius(s.hp.length) + 0.2;
+    flag.position.set(s.x - Math.sin(s.face) * r, 0, s.z - Math.cos(s.face) * r);
+  }
+  crowd.set(figures, bases);
+  world.dirty = true;
+}
+
 const stage: Stage = {
-  rig, get dice() { return dice; }, get fx() { return fx; }, get world() { return world; }, get minis() { return minis; },
-  banner(t, sub) { const b = $('#banner'); if (!t) { b.classList.remove('on'); return; } b.textContent = t; if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); } b.classList.add('on'); },
-  pop(p, t) { const v = p.clone().project(rig.cam), b = document.createElement('b'); b.textContent = t; b.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; b.style.top = (0.5 - v.y * 0.5) * innerHeight + 'px'; $('#pops').append(b); setTimeout(() => b.remove(), 1200); },
-  fade(on) { $('#fade').classList.toggle('on', on); },
-  bars(on) { $('#bars').classList.toggle('on', on); },
+  rig, get dice() { return dice; }, get fx() { return fx; }, get world() { return world; }, banner, fade,
   flash(k) { hitFlash = k; },
+  wake(s) { const f = rouse(s, false); refresh(); return f; },
+  bystanders(c, r) { for (const s of game.squads) if (!awake.has(s.id) && Math.hypot(s.x - c.x, s.z - c.z) < r + radius(s.hp.length)) hidden.add(s.id); refresh(); },
 };
 
-// --- Déroulement : table → figurine choisie → cible → attaque → table
-type State = 'intro' | 'table' | 'unit' | 'target' | 'film';
-let state: State = 'intro', chosen: Mini | null = null;
-const foes = (m: Mini) => minis.filter(o => o.alive && o.def.side !== m.def.side);
+// --- Repères au sol : cercle de déplacement et cercles des cibles
+const circleMat = () => new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { c: { value: new THREE.Color() }, t: { value: 0 }, r: { value: 10 }, fill: { value: 0.1 } },
+  vertexShader: 'varying vec2 p; void main(){ p=position.xz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+  fragmentShader: `varying vec2 p; uniform vec3 c; uniform float t,r,fill; void main(){ float d=length(p)*r, w=max(.12,fwidth(d)*1.3); if(d>r) discard;
+    float a=atan(p.y,p.x), dash=step(.32,fract(a*r/6.2832*1.1+t*.12)); float ring=smoothstep(r-w*2.6,r-w*1.6,d)*dash; float glow=pow(d/r,5.)*fill*2.2+fill*.45; gl_FragColor=vec4(c*(ring*2.4+glow),1.); }`,
+});
+const disc = () => { const m = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), circleMat()); m.renderOrder = 1; m.visible = false; scene.add(m); return m; };
+const setDisc = (m: THREE.Mesh, x: number, z: number, r: number, c: string, fill: number) => { const u = (m.material as THREE.ShaderMaterial).uniforms; m.position.set(x, 0.06, z); m.scale.setScalar(r); u.r.value = r; u.c.value.set(c); u.fill.value = fill; m.visible = true; };
+let reach: THREE.Mesh, aims: THREE.Mesh[] = [];
 
-function toTable() {
-  state = 'table';
-  sleep();
-  rig.wholeTable();
-  world.focusShadow(0, 0, 21);
-  $('#card').hidden = true;
-  $('#back').hidden = true;
-  $('#top').hidden = false;
-  for (const m of minis) m.ring.visible = false;
-  hint('Touche une figurine');
+// --- Pastilles au-dessus des escouades : lisibles même quand toute la table est à l'écran
+const marks = new Map<number, HTMLButtonElement>();
+function makeMarks() {
+  $('#marks').replaceChildren();
+  for (const s of game.squads) {
+    const b = document.createElement('button'), i = document.createElement('i'), n = document.createElement('b');
+    i.textContent = def(s).sign + '\uFE0E';
+    b.className = 'mark side' + s.side;
+    b.append(i, n);
+    b.onclick = () => touch(s);
+    marks.set(s.id, b);
+    $('#marks').append(b);
+  }
 }
-function sleep() { if (chosen) { chosen.rest(); chosen = null; } showAll(); }
-function showAll() { world.showAll(); for (const m of minis) m.group.visible = m.base.visible = true; }
-/** Dégage la vue entre la caméra et la figurine choisie. */
-function openView(m: Mini) {
-  const eye = new THREE.Vector3(Math.sin(rig.yaw), 0, Math.cos(rig.yaw)).multiplyScalar(rig.dist).add(m.home);
-  world.clear(eye, m.home, 0.9);
-  const line = new THREE.Line3(eye, m.home), q = new THREE.Vector3();
-  for (const o of minis) if (o !== m && line.closestPointToPoint(o.home, true, q).distanceTo(o.home) < 1.5) o.group.visible = o.base.visible = false;
+const proj = new THREE.Vector3();
+function moveMarks() {
+  if (state !== 'play') return;
+  const shown: { b: HTMLElement; x: number; y: number }[] = [];
+  for (const s of game.squads) {
+    const b = marks.get(s.id)!;
+    proj.set(s.x, s.size === 1 ? 4.6 : 4, s.z).project(rig.cam);
+    const on = alive(s) && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1 && (rig.dist > 24 || s !== chosen);
+    b.style.visibility = on ? '' : 'hidden';
+    if (on) shown.push({ b, x: (proj.x * 0.5 + 0.5) * innerWidth, y: (0.5 - proj.y * 0.5) * innerHeight });
+  }
+  // deux escouades au contact : leurs pastilles s'écartent au lieu de se recouvrir
+  for (let n = 0; n < 6; n++) shown.forEach((p, i) => shown.slice(i + 1).forEach(q => {
+    const dx = q.x - p.x, over = 44 - Math.abs(dx);
+    if (over <= 0 || Math.abs(q.y - p.y) > 44) return;
+    const k = (dx < 0 ? -0.5 : 0.5) * over;
+    p.x -= k; q.x += k;
+  }));
+  for (const { b, x, y } of shown) b.style.transform = `translate(-50%,-100%) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+}
+function syncMarks() {
+  const can = chosen ? targets(game, chosen) : [];
+  for (const s of game.squads) {
+    const b = marks.get(s.id)!, mine = s.side === game.side;
+    b.hidden = !alive(s);
+    b.lastElementChild!.textContent = s.size === 1 ? '♥' + (s.hp[0] ?? 0) : String(s.hp.length);
+    b.classList.toggle('chosen', s === chosen);
+    b.classList.toggle('target', can.includes(s));
+    b.classList.toggle('done', mine && s.acted);
+    b.setAttribute('aria-label', `${def(s).name}, ${s.size === 1 ? `${s.hp[0] ?? 0} points de vie` : `${s.hp.length} figurines`}${can.includes(s) ? ', à portée' : ''}`);
+  }
 }
 
-function select(m: Mini) {
-  if (!m.alive) { hint(`${m.def.name} est hors de combat`); return; }
-  sleep();
-  for (const o of minis) o.ring.visible = false;
-  chosen = m;
-  state = 'unit';
-  m.awake = true;
-  m.play(m.def.idle, { fade: 0 });
-  fx.motes(new THREE.Vector3(m.home.x, 0.4, m.home.z), 20, m.def.side ? '#ff4a22' : '#9fb8e0');
-  play('tap');
-  rig.zoomOn(m.home.x, m.home.z, 8, m.def.side ? -0.45 : Math.PI - 0.45);
-  openView(m);
-  world.focusShadow(m.home.x, m.home.z, 7);
-  $('#card h2').textContent = m.def.name;
-  $('#card .lore').textContent = m.def.lore;
-  const hp = $('#card .hp');
-  hp.textContent = '♥'.repeat(m.hp);
-  hp.setAttribute('aria-label', `${m.hp} points de vie sur ${m.def.hp}`);
-  const lost = document.createElement('b');
-  lost.textContent = '♥'.repeat(m.def.hp - m.hp);
-  hp.append(lost);
+// --- Déroulement d'un tour : choisir une escouade, la déplacer, attaquer, passer la main
+type State = 'intro' | 'play' | 'film';
+let state: State = 'intro', chosen: Squad | null = null;
+
+function showCard(s: Squad, foe = false) {
+  const u = def(s);
+  $('#card h2').textContent = u.name;
+  $('#card .lore').textContent = u.lore;
+  $('#card .count').textContent = s.size === 1 ? '♥'.repeat(s.hp[0]) : `${s.hp.length} / ${s.size}`;
+  const stats: [string, string][] = [['Dés', String(diceOf(s))], ['Force', String(u.force)], ['Armure', String(u.armour)], [u.range ? (u.magic ? 'Sort' : 'Tir') : 'Charge', cm(reachOf(s))]];
+  $('#card dl').replaceChildren(...stats.map(([k, v]) => { const d = document.createElement('div'), a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = k; b.textContent = v; d.append(a, b); return d; }));
+  $('#card').classList.toggle('foe', foe);
   $('#card').hidden = false;
+}
+function advise(s: Squad) {
+  const t = targets(game, s);
+  if (s.acted) return hint('Cette escouade a fini son tour');
+  if (t.length) return hint(s.moved ? 'Touche un ennemi en rouge pour l’attaquer' : 'Touche le sol pour avancer, ou un ennemi en rouge pour l’attaquer');
+  hint(s.moved ? 'Aucun ennemi à portée : choisis une autre escouade' : 'Touche le sol dans le cercle pour avancer');
+}
+function markGround() {
+  for (const a of aims) a.visible = false;
+  reach.visible = false;
+  if (!chosen || state !== 'play') return;
+  if (!chosen.moved && !chosen.acted) setDisc(reach, chosen.x, chosen.z, def(chosen).move + radius(chosen.hp.length) * 0.6, SIDE_COLORS[chosen.side], 0.11);
+  targets(game, chosen).forEach((t, i) => { aims[i] ??= disc(); setDisc(aims[i], t.x, t.z, radius(t.hp.length) + 0.7, '#ff3a1c', 0.3); });
+}
+function select(s: Squad, move = true) {
+  release();
+  chosen = s;
+  rouse(s, true);
+  play('tap');
+  if (move) {
+    const yaw = rig.zoomed ? rig.yaw : rig.home, wide = def(s).move + 5;
+    rig.zoomOn(s.x, s.z, rig.portrait ? wide * 2.3 : wide * 1.75, yaw);
+    rig.pitch = 0.82;
+  }
+  world.focusShadow(s.x, s.z, 24);
+  showCard(s);
+  advise(s);
+  $('#back').hidden = false;
+  refresh(); markGround(); syncMarks();
+}
+function release() {
+  if (chosen) sleep(chosen);
+  chosen = null;
+  $('#card').hidden = true;
+  if (reach) markGround();
+}
+function wholeTable() {
+  release();
+  rig.wholeTable();
+  world.focusShadow(0, 0, 62);
+  $('#back').hidden = true;
+  hint(game.over === undefined && !$('#intro').matches(':not(.gone)') ? 'Choisis une escouade' : '');
+  refresh(); syncMarks();
+}
+/** Une escouade a été touchée, sur la table ou par sa pastille. */
+function touch(s: Squad) {
+  if (state !== 'play' || game.over !== undefined) return;
+  if (s.side === game.side) { if (s !== chosen) select(s); return; }
+  if (chosen && targets(game, chosen).includes(s)) { void attack(chosen, s); return; }
+  play('tap');
+  if (chosen) { hint(chosen.acted ? 'Cette escouade a déjà attaqué' : `Trop loin : ${cm(Math.max(0, gap(chosen, s)))}, et sa portée est de ${cm(reachOf(chosen))}`); return; }
+  rig.zoomOn(s.x, s.z, 24, rig.home);
+  rig.pitch = 0.6;
+  world.focusShadow(s.x, s.z, 20);
+  showCard(s, true);
   $('#back').hidden = false;
   hint('');
 }
 
-function chooseTarget() {
-  if (!chosen) return;
-  state = 'target';
-  play('tap');
-  $('#card').hidden = true;
-  showAll();
-  for (const m of foes(chosen)) m.ring.visible = true;
-  rig.wholeTable();
-  world.focusShadow(0, 0, 21);
-  hint('Choisis une cible');
-}
-
-async function fight(t: Mini, forced?: number[]) {
-  if (!chosen) return;
-  const a = chosen;
-  chosen = null;
+async function moveTo(s: Squad, x: number, z: number) {
+  const to = settle(game, s, x, z, world.walls);
+  if (!to) { hint('Pas assez de place ici'); return; }
+  if (Math.hypot(to.x - s.x, to.z - s.z) < 0.6) return;
   state = 'film';
   hint('');
-  $('#top').hidden = true;
-  for (const m of minis) m.ring.visible = false;
-  const roll = forced ?? [0, 1, 2].map(() => 1 + Math.floor(Math.random() * 6));
-  await attack(stage, a, t, roll);
-  toTable();
-  rig.update(10);
-  stage.fade(false);
-  if (!foes(a).length) {
-    play('win');
-    stage.banner('Victoire !', a.def.side ? 'Les morts tiennent la table' : 'Les vivants ont tenu. Pour cette nuit.');
-    await wait(2.6);
-    stage.banner('');
-    hint('Touche ↺ pour remettre les figurines en place');
+  $('#card').hidden = $('#end').hidden = $('#marks').hidden = true;
+  markGround();
+  const f = rouse(s, false), face = Math.atan2(to.x - s.x, to.z - s.z);
+  refresh();
+  // on garde les rangs : la figurine la plus à gauche reste à gauche
+  Object.assign(s, to, { moved: true, face });
+  const spots = s.hp.map((_, i) => place(s, i)), right = new THREE.Vector3(Math.cos(face), 0, -Math.sin(face)), fwd = new THREE.Vector3(Math.sin(face), 0, Math.cos(face));
+  const key = (p: { x: number; z: number }) => Math.round((p.x * fwd.x + p.z * fwd.z) / 2.3) * 1000 + p.x * right.x + p.z * right.z;
+  const men = f.slice().sort((a, b) => key(a.pos) - key(b.pos)), ends = spots.slice().sort((a, b) => key(a) - key(b));
+  rig.focus.set(to.x, 1, to.z);
+  rig.speed = 1.6;
+  world.focusShadow(to.x, to.z, 26);
+  await march(stage, men, ends, face, world.walls);
+  state = 'play';
+  clock.turbo = false; fade(false);
+  select(s, false);
+  rig.speed = 3;
+  $('#end').hidden = $('#marks').hidden = false;
+}
+
+async function attack(a: Squad, t: Squad, forced?: { dice?: number[]; back?: number[] }) {
+  const r = fight(a, t, Math.random, forced), view = { x: rig.focus.x, z: rig.focus.z, dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch };
+  state = 'film';
+  hint('');
+  release();
+  for (const q of ['#top', '#card', '#end', '#marks']) $(q).hidden = true;
+  bars(true);
+  await throwDice(stage, a, t, r.f);
+  const dx = t.x - a.x, dz = t.z - a.z, l = Math.hypot(dx, dz) || 1, name = def(t).name, was = t.hp.length;
+  await (r.f.ranged ? volley : melee)(stage, a, t, r.f);
+  fade(true);
+  await wait(0.26);
+  // la partie enregistre le résultat, et les survivants reforment les rangs
+  t.hp = r.left;
+  a.hp = r.backLeft;
+  a.moved = a.acted = true;
+  a.face = Math.atan2(dx, dz);
+  if (!r.f.ranged && alive(a)) {
+    const d = alive(t) ? Math.max(0, l - radius(a.hp.length) - radius(t.hp.length) - 0.5) : l * 0.8, to = settle(game, a, a.x + dx / l * d, a.z + dz / l * d, world.walls, 60, a.face);
+    if (to) Object.assign(a, to);
+    t.face = Math.atan2(-dx, -dz);
   }
+  checkOver(game);
+  sleep(a); sleep(t);
+  hidden.clear();
+  clock.scale = 1;
+  clock.turbo = false;
+  bars(false); banner('');
+  world.showAll();
+  state = 'play';
+  rig.zoomOn(alive(a) ? a.x : view.x, alive(a) ? a.z : view.z, view.dist, view.yaw);
+  rig.pitch = view.pitch;
+  rig.update(10);
+  world.focusShadow(rig.focus.x, rig.focus.z, 26);
+  for (const q of ['#top', '#end', '#marks']) $(q).hidden = false;
+  refresh(); syncMarks(); syncTurn();
+  fade(false);
+  const n = was - t.hp.length;
+  hint(n ? `${name} : ${t.size === 1 ? 'hors de combat' : `${n} ${n > 1 ? 'pertes' : 'perte'}`}` : `${name} tient bon`);
+  if (game.over !== undefined) await finish();
+}
+function syncTurn() {
+  $('#turn').textContent = `Tour ${Math.min(game.turn, TURNS)} / ${TURNS}`;
+  $('#score').textContent = `${points(game, 0)} – ${points(game, 1)}`;
+  $('#end').textContent = game.over === undefined ? 'Fin du tour' : 'Nouvelle partie';
+  document.body.dataset.side = String(game.side);
+}
+async function announce() {
+  play('drum');
+  banner(SIDES[game.side], `tour ${game.turn} sur ${TURNS}`);
+  await wait(1.5);
+  banner('');
+}
+async function finish() {
+  const w = game.over!;
+  wholeTable();
+  play('win');
+  syncTurn();
+  banner(w === 2 ? 'Égalité' : w ? 'Les morts l’emportent' : 'Les vivants ont tenu', `${points(game, 0)} points contre ${points(game, 1)}`);
+  await wait(4);
+  banner('');
+}
+function next() {
+  if (state !== 'play') return;
+  play('tap');
+  if (game.over !== undefined) { begin(); return; }
+  release();
+  endTurn(game);
+  syncTurn();
+  if (game.over !== undefined) { void finish(); return; }
+  rig.home = game.side ? Math.PI : 0;
+  wholeTable();
+  void announce();
+}
+function begin() {
+  for (const s of game?.squads ?? []) sleep(s);
+  game = newGame(world.walls);
+  for (const f of flags) scene.remove(f);
+  flags.length = 0;
+  for (const s of game.squads) { const f = makeBanner(s.kind); f.rotation.y = s.id * 0.2 - 0.5; flags.push(f); scene.add(f); }
+  marks.clear();
+  makeMarks();
+  rig.home = 0;
+  state = 'play';
+  wholeTable();
+  syncTurn();
 }
 
-function resetAll() {
-  if (state === 'film' || state === 'intro') return;
-  for (const m of minis) { m.hp = m.def.hp; m.rest(); }
-  play('bones');
-  toTable();
-}
-
-// --- Toucher : un doigt tourne, deux doigts zooment et déplacent, un appui choisit
+// --- Toucher : un doigt fait glisser la table, deux doigts zooment et tournent, un appui choisit
 const fingers = new Map<number, { x: number; y: number }>();
 let travel = 0;
-const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-function tap(x: number, y: number) {
+const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3();
+function onGround(x: number, y: number, h: number) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), rig.cam);
-  const h = ray.intersectObjects(minis.map(m => m.hit), false)[0], m = h?.object.userData.mini as Mini | undefined;
-  if (state === 'target' && chosen) { if (m && m.alive && m.def.side !== chosen.def.side) void fight(m); else hint('Touche une figurine cerclée de rouge'); return; }
-  if (state !== 'table' && state !== 'unit') return;
-  if (m) { if (m !== chosen) select(m); return; }
-  const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
-  if (p && Math.abs(p.x) < 10 && Math.abs(p.z) < 15) {
-    toTable();
-    rig.zoomOn(p.x, p.z, 13, rig.yaw);
-    rig.pitch = 0.5;
-    world.focusShadow(p.x, p.z, 11);
-    $('#back').hidden = false;
-    hint('');
-    play('tap');
-  }
+  plane.constant = -h;
+  return ray.ray.intersectPlane(plane, hitPoint);
 }
-canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (fingers.size === 1) travel = 0; else travel = 99; });
+function tap(x: number, y: number) {
+  if (state !== 'play') return;
+  // une figurine, visée à hauteur de poitrine ; plus on est loin, plus on est tolérant
+  const p = onGround(x, y, 1.1), tol = Math.max(1.4, rig.dist * 0.022);
+  let best: Squad | null = null, d = tol;
+  if (p) for (const s of game.squads) s.hp.forEach((_, i) => { const q = place(s, i), k = Math.hypot(q.x - p.x, q.z - p.z); if (k < d) { d = k; best = s; } });
+  if (best && best !== chosen) { touch(best); return; }
+  const g = onGround(x, y, 0);
+  if (!g || !chosen) return;
+  if (chosen.acted || chosen.moved) { advise(chosen); return; }
+  const far = Math.hypot(g.x - chosen.x, g.z - chosen.z);
+  if (far > def(chosen).move + radius(chosen.hp.length) * 0.6 + 1) { hint(`Trop loin : cette escouade avance de ${cm(def(chosen).move)}`); return; }
+  if (!best) void moveTo(chosen, g.x, g.z);
+}
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); travel = fingers.size === 1 ? 0 : 99; });
 canvas.addEventListener('pointermove', e => {
   const f = fingers.get(e.pointerId);
   if (!f) return;
   const dx = e.clientX - f.x, dy = e.clientY - f.y;
   travel += Math.hypot(dx, dy);
-  if (state !== 'film' && state !== 'intro' && travel > 8) {
-    if (fingers.size === 1) rig.orbit(dx, dy);
+  if (state === 'play' && travel > 8) {
+    if (fingers.size === 1) { if (e.buttons & 2 || e.shiftKey) rig.orbit(dx, dy); else rig.pan(dx, dy); }
     else {
-      const o = [...fingers].find(([id]) => id !== e.pointerId)![1], before = Math.hypot(f.x - o.x, f.y - o.y), after = Math.hypot(e.clientX - o.x, e.clientY - o.y);
-      rig.pinch(after / Math.max(1, before));
-      rig.pan(dx / 2, dy / 2);
+      const o = [...fingers].find(([id]) => id !== e.pointerId)![1];
+      rig.pinch(Math.hypot(e.clientX - o.x, e.clientY - o.y) / Math.max(1, Math.hypot(f.x - o.x, f.y - o.y)));
+      let a = Math.atan2(e.clientY - o.y, e.clientX - o.x) - Math.atan2(f.y - o.y, f.x - o.x);
+      a = Math.atan2(Math.sin(a), Math.cos(a));
+      rig.orbit(a / 0.005, dy * 0.5);
     }
+    $('#back').hidden = false;
   }
   f.x = e.clientX; f.y = e.clientY;
 });
 const lift = (e: PointerEvent) => { const single = fingers.size === 1; if (fingers.delete(e.pointerId) && single && travel <= 8 && e.type === 'pointerup') tap(e.clientX, e.clientY); };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
-canvas.addEventListener('wheel', e => { e.preventDefault(); if (state !== 'film' && state !== 'intro') rig.pinch(e.deltaY < 0 ? 1.1 : 0.9); }, { passive: false });
-$('#attack').onclick = chooseTarget;
-$('#back').onclick = () => { play('tap'); toTable(); };
-$('#reset').onclick = resetAll;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (state === 'play') rig.pinch(e.deltaY < 0 ? 1.1 : 0.9); }, { passive: false });
+$('#back').onclick = () => { if (state !== 'play') return; play('tap'); wholeTable(); };
+$('#end').onclick = next;
+$('#skip').onclick = () => { clock.turbo = true; fade(true); };
 $('#mute').onclick = () => { setMuted(!sound.muted); $('#mute').classList.toggle('off', sound.muted); };
 
 // --- Crédits : les licences des modèles demandent de nommer leurs auteurs
@@ -208,21 +421,31 @@ $('#showCredits').onclick = () => $<HTMLDialogElement>('#credits').showModal();
 
 // --- Boucle
 let emberT = 0;
-function advance(real: number) {
+const movers = () => [...awake.values()].flatMap(a => a.f);
+function tick(real: number) {
   const dt = updateClock(real);
-  for (const m of minis) m.update(dt);
+  for (const f of movers()) f.update(dt);
   fx.update(dt);
-  world.update(clock.time, rig.cam);
-  if ((emberT += dt) > 0.16) { emberT = 0; fx.ember(); }
-  if (state === 'intro') rig.yaw = Math.sin(clock.time * 0.12) * 0.5;
+  return dt;
+}
+function advance(real: number) {
+  let dt = tick(real);
+  // scène passée : le temps file, écran noir
+  for (let i = 0; i < 40 && clock.turbo && state === 'film'; i++) { clock.scale = 1; dt += tick(0.05); }
+  if ((emberT += dt) > 0.12) { emberT = 0; fx.ember(rig.looking, Math.min(36, rig.focusDistance)); }
+  if (state === 'intro') rig.yaw = Math.PI - 0.3 + Math.sin(clock.time * 0.15) * 0.3;
   rig.update(real);
+  world.update(clock.time, rig.cam, rig.looking);
   hitFlash *= Math.exp(-real * 11);
-  const pulse = 1 + Math.sin(clock.time * 5) * 0.06;
-  for (const m of minis) if (m.ring.visible) m.ring.scale.setScalar(pulse);
+  for (const m of [reach, ...aims]) (m.material as THREE.ShaderMaterial).uniforms.t.value = clock.time;
+  for (const f of flags) f.children[0].rotation.y = Math.sin(clock.time * 1.3 + f.position.x) * 0.16;
+  const k = game.squads.map(s => (isNear(s) ? 1 : 0)).join('');
+  if (k !== nearKey) { nearKey = k; refresh(); }
+  moveMarks();
 }
 function draw() {
   // sur la table rien ne bouge : inutile de recalculer les ombres à chaque image
-  renderer.shadowMap.needsUpdate = state === 'film' || world.dirty || (!!chosen && shadowTick++ % 2 === 0);
+  renderer.shadowMap.needsUpdate = state === 'film' || world.dirty || (awake.size > 0 && shadowTick++ % 2 === 0);
   world.dirty = false;
   if (lost) return;
   post.render(scene, rig.cam, rig.focusDistance, rig.range, clock.time, hitFlash);
@@ -247,34 +470,65 @@ function loop(now: number) {
 }
 
 // --- Démarrage
+const breathe = () => new Promise(f => setTimeout(f));
 async function boot() {
-  const start = $<HTMLButtonElement>('#start');
+  const start = $<HTMLButtonElement>('#start'), say = (k: number) => { start.textContent = `Préparation… ${Math.round(k * 100)} %`; };
   resize();
-  await loadAll(k => { start.textContent = `Préparation… ${Math.round(k * 85)} %`; });
+  const T0 = performance.now(), lap = (n: string) => { if (test) console.log(n, Math.round(performance.now() - T0)); };
+  await loadAll(k => say(k * 0.7)); lap('fichiers');
   world = new World(scene, renderer);
+  lap('monde');
   fx = new Fx(scene);
   dice = new Dice(scene);
-  minis = DEPLOY.map(([k, x, z], i) => { const m = new Mini(k, x, z, i); scene.add(m.base, m.group); return m; });
+  crowd = new Crowd(scene);
+  reach = disc();
+  const kinds = [...new Set(DEPLOY.map(d => d[0]))];
+  for (const [i, k] of kinds.entries()) { crowd.prepare(k); say(0.7 + 0.15 * i / kinds.length); await breathe(); }
+  lap('statues');
+  begin();
+  state = 'intro';
   resize();
-  await uploadTextures(renderer, scene, k => { start.textContent = `Préparation… ${Math.round(85 + k * 15)} %`; });
+  await uploadTextures(renderer, scene, k => say(0.85 + k * 0.1));
+  lap('images');
   // un premier rendu complet, caché par l'accueil, prépare les matières et les formes
   dice.warm();
-  rig.wholeTable();
+  for (const s of game.squads) rouse(s, true);
+  setDisc(reach, 0, 0, 5, '#ffffff', 0.1);
   rig.update(10);
+  lap('figurines');
+  renderer.setRenderTarget(post.main); // les matières dépendent de l'image où l'on dessine : sans cela tout serait préparé deux fois
   await renderer.compileAsync(scene, rig.cam);
-  draw();
+  renderer.setRenderTarget(null);
+  lap('matieres');
+  draw(); lap('rendu');
   dice.clear();
-  rig.zoomOn(0, 5, rig.portrait ? 19 : 15, 0);
-  rig.pitch = 0.32;
+  reach.visible = false;
+  for (const s of game.squads) sleep(s);
+  refresh();
+  // accueil : le héros de face, son armée derrière lui
+  const hero = game.squads[0];
+  rig.zoomOn(hero.x, hero.z, rig.portrait ? 10.5 : 8.5, Math.PI);
+  rig.focus.y = rig.portrait ? 0.2 : 0.9;
+  rig.pitch = 0.1;
+  rig.yaw = Math.PI - 0.3;
   rig.update(10);
+  world.focusShadow(hero.x, hero.z + 4, 20);
+  refresh();
   start.textContent = 'S’asseoir à la table';
   start.disabled = false;
-  start.onclick = () => { startAudio(); play('drum'); $('#intro').classList.add('gone'); rig.yaw = 0; toTable(); };
-  if (new URLSearchParams(location.search).has('mesure')) Object.assign(window, { mesure: () => ({ qualite: quality, etat: state, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, perdu: lost }), jouer: (a: number, t: number) => { select(minis[a]); chooseTarget(); void fight(minis[t]); }, remettre: resetAll });
+  start.onclick = () => { startAudio(); $('#intro').classList.add('gone'); for (const q of ['#top', '#end', '#marks']) $(q).hidden = false; state = 'play'; wholeTable(); void announce(); };
+  const hooks = {
+    select: (i: number) => select(game.squads[i]), moveTo: (i: number, x: number, z: number) => moveTo(game.squads[i], x, z), attack: (i: number, j: number, forced?: { dice?: number[]; back?: number[] }) => attack(game.squads[i], game.squads[j], forced),
+    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rig, scene, renderer, clock, needed, isRanged, get game() { return game; }, get state() { return state; },
+    mesure: () => ({ qualite: quality, etat: state, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, perdu: lost }),
+  };
   if (test) {
     const step = async (sec: number) => { for (let t = 0; t < sec; t += 1 / 30) { advance(1 / 30); for (let i = 0; i < 6; i++) await Promise.resolve(); } draw(); };
-    Object.assign(window, { jeu: { step, select, chooseTarget, fight, toTable, rig, scene, renderer, clock, TO_HIT, get minis() { return minis; }, get state() { return state; } } });
+    Object.assign(window, { jeu: Object.assign(Object.create(null, Object.getOwnPropertyDescriptors(hooks)), { step }) });
     draw();
-  } else requestAnimationFrame(t => { last = t; loop(t); });
+  } else {
+    if (query.has('mesure')) Object.assign(window, { jeu: hooks });
+    requestAnimationFrame(t => { last = t; loop(t); });
+  }
 }
-boot().catch(e => { console.error(e); const s = $('#start'); s.textContent = 'Le jeu n’a pas pu démarrer'; });
+boot().catch(e => { console.error(e); $('#start').textContent = 'Le jeu n’a pas pu démarrer'; });
