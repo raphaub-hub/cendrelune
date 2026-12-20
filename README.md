@@ -15,6 +15,7 @@ Sur l'accueil, « Jouer à deux téléphones ». L'un touche « Créer une parti
 - `node tools/duo.mjs [dossier]` : partie à deux téléphones simulée par deux pages reliées sans réseau
 - `node tools/equilibre.mjs 400` : parties automatiques, pour l'équilibre des armées
 - `node tools/epreuve.mjs 60` : enchaîne des combats au hasard pour vérifier qu'aucune scène ne se bloque
+- `node tools/absurde.mjs 150` : parties au hasard ; après chaque action, vérifie que la table reste possible (décor, contacts, vies, portées)
 - `node tools/poses.mjs <image> <escouade> <clips>` : planche d'une animation
 - `node tools/sons.mjs <sources> <outils>` : refabrique `public/sons.bin`
 
