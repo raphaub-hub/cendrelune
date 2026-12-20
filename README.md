@@ -10,6 +10,8 @@ Un jeu de figurines original, à jouer sur téléphone comme autour d'une vraie 
 - `node tools/shots.mjs <dossier> portrait table` : captures de contrôle (un seul navigateur à la fois)
 - `node tools/partie.mjs <dossier> [url]` : joue un morceau de partie au doigt et mesure la fluidité
 - `node tools/equilibre.mjs 400` : parties automatiques, pour l'équilibre des armées
+- `node tools/epreuve.mjs 60` : enchaîne des combats au hasard pour vérifier qu'aucune scène ne se bloque
+- `node tools/poses.mjs <image> <escouade> <clips>` : planche d'une animation
 - `node tools/sons.mjs <sources> <outils>` : refabrique `public/sons.bin`
 
 - `node tools/portraits.mjs <image.png> 0,5,8` : gros plans de figurines

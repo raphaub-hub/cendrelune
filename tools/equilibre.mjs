@@ -1,22 +1,40 @@
-// Fait jouer des parties automatiques pour vérifier l'équilibre des armées : node tools/equilibre.mjs [parties]
+// Fait jouer des parties automatiques pour vérifier l'équilibre : node tools/equilibre.mjs [parties]
+// Chaque camp joue « comme un joueur correct » : il cherche la meilleure cible, profite de ses avantages, soigne, tient la place.
 import { createServer } from 'vite';
-const N = +(process.argv[2] ?? 300), v = await createServer({ server: { middlewareMode: true }, logLevel: 'error', appType: 'custom' }), r = await v.ssrLoadModule('/src/rules.ts'), win = [0, 0, 0], pts = [0, 0], stat = {}; let acts = 0, fights = 0, turns = 0, heals = 0, given = 0;
+const N = +(process.argv[2] ?? 300), v = await createServer({ server: { middlewareMode: true }, logLevel: 'error', appType: 'custom' }), r = await v.ssrLoadModule('/src/rules.ts'), u = await v.ssrLoadModule('/src/units.ts');
+// obstacles approchés : l'ange, l'abbaye et les cimetières, symétriques
+const walls = [{ x: 0, z: 0, r: 1.9 }]; for (const k of [1, -1]) { for (let i = 0; i < 7; i++) { const t = (i / 3 - 1) * 8.6; walls.push({ x: k * (-24 + Math.cos(0.5) * t), z: k * (6 - Math.sin(0.5) * t), r: 1.7 }); } for (const [x, z, q] of [[20, 11, 2.4], [25, 13, 1.2], [15, -14, 0.6], [18.4, -13, 0.6], [21.4, -13.6, 0.6], [24.4, -13.2, 0.6], [18, -17.4, 0.6], [21.2, -17.8, 0.6], [-13.2, 1.4, 1.4], [14, -18.6, 1.5]]) walls.push({ x: k * x, z: k * z, r: q }); }
+const stat = {}, win = [0, 0, 0], pts = [0, 0], held = [0, 0], first = [0, 0]; let fights = 0, heals = 0, holds = 0, turns = 0;
+const K = (s, t) => ((stat[r.def(s).name] ??= { a: 0, tué: 0, perdu: 0, meurt: 0 }), stat[r.def(s).name]);
+/** gain attendu d'une attaque, en points */
+const worth = (g, s, t) => { const o = r.odds(g, s, t), hits = o.n * (7 - o.need) / 6, d = r.def(t), kill = Math.min(t.hp.reduce((a, b) => a + b, 0), hits * Math.min(d.hp, r.def(s).damage)) / d.hp * d.points; if (o.ranged) return kill; const back = Math.ceil(r.diceOf(t) * (t.hold ? 1 : 0.6)), need = Math.min(6, Math.max(2, 4 + r.def(s).armour - d.force - r.edge(t, s))), e = r.def(s); return kill - 0.7 * Math.min(s.hp.reduce((a, b) => a + b, 0), back * (7 - need) / 6 * Math.min(e.hp, d.damage)) / e.hp * e.points; };
 for (let n = 0; n < N; n++) {
-  const g = r.newGame([]); g.side = n % 2; const first = g.side; let guard = 0;
+  const g = r.newGame(walls), start = n % 2; g.side = start; let guard = 0;
   while (g.over === undefined && guard++ < 12) {
-    for (const s of g.squads.filter(s => s.side === g.side).sort(() => Math.random() - 0.5)) {
+    const order = { tir: 0, magie: 1, heros: 2, lourd: 3, troupe: 4 };
+    for (const s of g.squads.filter(s => s.side === g.side).sort((a, b) => order[r.def(a).family] - order[r.def(b).family] + Math.random() * 2 - 1)) {
       if (!r.alive(s) || g.over !== undefined) continue;
-      const foes = g.squads.filter(o => o.side !== s.side && r.alive(o)).sort((a, b) => r.gap(s, a) - r.gap(s, b)); if (!foes.length) break;
-      const sick = r.mendable(g, s).sort((a, b) => (b.size - b.hp.length) * r.def(b).points - (a.size - a.hp.length) * r.def(a).points)[0];
-      if (sick && (sick.size - sick.hp.length) * r.def(sick).points + sick.hp.length >= 24) { const h = r.mend(s, sick); sick.hp = h.left; s.moved = s.acted = true; heals++; given += h.m.raised; continue; }
-      let t = r.targets(g, s);
-      if (!t.length) { const f = foes[0], p = r.settle(g, s, f.x, f.z, []); if (p) { Object.assign(s, p, { moved: true }); acts++; } t = r.targets(g, s); }
-      if (t.length) { const f = t[Math.floor(Math.random() * t.length)], q = r.fight(s, f, Math.random), k = (stat[r.def(s).name] ??= [0, 0, 0]); k[0]++; k[1] += (f.hp.length - q.left.length); k[2] += s.hp.length - q.backLeft.length; f.hp = q.left; s.hp = q.backLeft; s.moved = s.acted = true; fights++; r.checkOver(g); }
+      const lack = o => (o.size * r.def(o).hp - o.hp.reduce((a, b) => a + b, 0)) / r.def(o).hp * r.def(o).points, sick = r.mendable(g, s).sort((a, b) => lack(b) - lack(a))[0], foes = g.squads.filter(o => o.side !== s.side && r.alive(o));
+      // chaque place possible : rester, viser un ennemi, ou aller vers l'Ange
+      const spots = [{ x: s.x, z: s.z, stay: true }, ...foes.map(f => { const l = r.gap(s, f), w = Math.hypot(f.x - s.x, f.z - s.z), keep = r.def(s).range ? r.def(s).range * 0.85 : 3, k = Math.max(0, Math.min(r.def(s).move, l - keep)) / w; return { x: s.x + (f.x - s.x) * k, z: s.z + (f.z - s.z) * k }; }), { x: 0, z: g.side ? -5 : 5 }];
+      let best = null;
+      for (const q of spots) { const p = q.stay ? { x: s.x, z: s.z } : r.settle(g, s, q.x, q.z, walls); if (!p) continue; const t = { ...s, ...p, moved: !q.stay }, near = foes.reduce((a, f) => Math.min(a, r.gap(t, f)), 99); let val = (Math.hypot(p.x, p.z) < 11 ? 9 : 0) - near * 0.25 + (r.covered(t) ? 3 : 0), aim = null; for (const f of foes) if (r.gap(t, f) <= r.reachOf(s)) { const w = worth(g, t, f); if (w > 0 && (!aim || w > aim.w)) aim = { f, w }; } if (aim) val += aim.w; if (!best || val > best.val) best = { p, aim, val, stay: q.stay }; }
+      if (sick && lack(sick) >= 24 && Math.min(lack(sick), 3 * r.def(sick).points / r.def(sick).hp) > (best?.aim?.w ?? 0)) { sick.hp = r.mend(s, sick).left; s.moved = s.acted = true; heals++; continue; }
+      if (!best) continue;
+      if (!best.stay) Object.assign(s, best.p, { moved: true });
+      if (!best.aim) { if (r.canHold(s) && foes.some(f => r.gap(s, f) < 26)) { r.hold(s); holds++; } continue; }
+      const f = best.aim.f, q = r.fight(g, s, f), k = K(s); k.a++; k.tué += (r.def(f).points) * (f.hp.length - q.left.length); k.perdu += r.def(s).points * (s.hp.length - q.backLeft.length); f.hp = q.left; s.hp = q.backLeft; s.moved = s.acted = true; fights++; if (!q.f.ranged && r.alive(s)) { const w = Math.hypot(f.x - s.x, f.z - s.z) || 1, to = r.settle(g, s, s.x + (f.x - s.x) / w * Math.max(0, r.gap(s, f)), s.z + (f.z - s.z) / w * Math.max(0, r.gap(s, f)), walls, 60); if (to) Object.assign(s, to); } r.checkOver(g);
     }
     if (g.over === undefined) r.endTurn(g);
   }
-  win[g.over ?? 2]++; pts[0] += r.points(g, 0); pts[1] += r.points(g, 1); turns += g.turn;
+  for (const s of g.squads) if (!r.alive(s)) K(s).meurt++; if (g.over < 2) first[g.over === start ? 0 : 1]++;
+  win[g.over ?? 2]++; for (const k of [0, 1]) { pts[k] += r.points(g, k); held[k] += g.held[k]; } turns += g.turn;
 }
-const g = r.newGame([]); for (const side of [0, 1]) console.log(['vivants', 'morts'][side], 'armée', g.squads.filter(s => s.side === side).reduce((a, s) => a + r.def(s).points * s.size, 0), 'points · victoires', Math.round(win[side] / N * 100) + ' %', '· points marqués', Math.round(pts[side] / N));
-console.log('par partie :', (acts / N).toFixed(1), 'marches,', (fights / N).toFixed(1), 'combats,', (heals / N).toFixed(1), 'soins (', (given / N).toFixed(1), 'relevés ),', (turns / N).toFixed(1), 'tours'); console.log(Object.entries(stat).map(([k, [a, b, c]]) => `${k} : ${(a / N).toFixed(1)} attaques, ${(b / a).toFixed(1)} tués, ${(c / a).toFixed(1)} perdus`).join('\n'));
+const g = r.newGame([]), pc = x => Math.round(x / N * 100) + ' %';
+for (const side of [0, 1]) console.log(['vivants', 'morts  '][side], 'armée', g.squads.filter(s => s.side === side).reduce((a, s) => a + r.def(s).points * s.size, 0), '· victoires', pc(win[side]), '· points', Math.round(pts[side] / N), 'dont Ange', Math.round(held[side] / N));
+console.log('celui qui commence gagne', pc(first[0]), '· par partie :', (fights / N).toFixed(1), 'combats,', (heals / N).toFixed(1), 'soins,', (holds / N).toFixed(1), 'positions tenues,', (turns / N).toFixed(1), 'tours');
+for (const [k, s] of Object.entries(stat)) console.log(k.padEnd(24), `${(s.a / N).toFixed(1)} attaques`, `· ${Math.round(s.tué / s.a || 0)} points pris, ${Math.round(s.perdu / s.a || 0)} perdus par attaque`, `· détruit dans ${pc(s.meurt)} des parties`);
+// duels : points pris par attaque, de près ou de loin, selon la famille
+const L = { f: 'attaquant → cible' }; console.log('\npoints pris en une attaque'.padEnd(25), g.squads.map(s => r.def(s).name.split(' ').pop().slice(0, 8).padStart(9)).join(''));
+for (const a of g.squads) console.log(r.def(a).name.padEnd(24), g.squads.map(b => { if (a.side === b.side) return '·'.padStart(9); const A = { ...a, x: 0, z: 0 }, B = { ...b, x: 0, z: r.def(a).range ? 18 : 8 }, G = { ...g, squads: [A, B] }; let t = 0, l = 0; for (let i = 0; i < 300; i++) { const q = r.fight(G, A, B); t += (B.hp.reduce((x, y) => x + y, 0) - q.left.reduce((x, y) => x + y, 0)) / r.def(b).hp * r.def(b).points; l += (A.hp.reduce((x, y) => x + y, 0) - q.backLeft.reduce((x, y) => x + y, 0)) / r.def(a).hp * r.def(a).points; } return `${Math.round(t / 300)}/${Math.round(l / 300)}`.padStart(9); }).join(''));
 await v.close(); process.exit(0);

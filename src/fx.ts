@@ -28,7 +28,7 @@ export class Pool {
 }
 const R = (a: number, b: number) => a + Math.random() * (b - a), V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 export class Fx {
-  glow = new Pool(700, true); dust = new Pool(240, false); flash: THREE.PointLight; ring: THREE.Mesh; ringT = 1;
+  glow = new Pool(1500, true); dust = new Pool(240, false); flash: THREE.PointLight; ring: THREE.Mesh; ringT = 1;
   constructor(scene: THREE.Scene) {
     this.flash = new THREE.PointLight('#ffb060', 0, 14, 1.6);
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffc070', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));

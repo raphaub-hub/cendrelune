@@ -23,10 +23,11 @@
   <div id="dock">
     <p id="hint" role="status"></p>
     <section id="card" hidden>
-      <div class="who"><h2></h2><span class="count"></span></div>
+      <div class="who"><h2></h2><span class="count"></span><button id="why" aria-label="À quoi sert cette unité ?" aria-expanded="false">?</button></div>
       <div class="line"><p class="role"></p><dl></dl></div>
+      <p class="about" hidden></p>
     </section>
-    <button id="end" class="main" hidden>Fin du tour</button>
+    <div id="acts"><button id="hold" class="main" hidden>Tenir</button><button id="end" class="main" hidden>Fin du tour</button></div>
   </div>
   <button id="skip" hidden>Passer ⏭</button>
   <section id="intro">

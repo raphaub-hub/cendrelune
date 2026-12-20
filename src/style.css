@@ -26,13 +26,17 @@ button:focus-visible { outline:3px solid var(--bone); outline-offset:3px; }
 #dock { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(14px + env(safe-area-inset-bottom)); width:min(430px,calc(100vw - 24px)); display:flex; flex-direction:column; gap:9px; pointer-events:none; }
 #hint { align-self:center; padding:6px 14px; border-radius:3px; border:1px solid var(--edge); background:var(--panel); text-align:center; text-wrap:balance; font-size:16px; line-height:1.25; }
 #hint:empty { display:none; }
-#card { padding:8px 12px 9px; border-radius:4px; border:1px solid var(--edge); border-left:4px solid var(--army); background:var(--panel); animation:rise .3s cubic-bezier(.2,.9,.3,1); }
+#card { position:relative; padding:8px 12px 9px; border-radius:4px; border:1px solid var(--edge); border-left:4px solid var(--army); background:var(--panel); animation:rise .3s cubic-bezier(.2,.9,.3,1); }
 #card.foe { border-left-color:#c8372e; }
 @keyframes rise { from { transform:translateY(24px); opacity:0; } }
 .who { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
 h2 { font:600 24px/1.05 var(--serif); text-wrap:balance; }
 .count { color:var(--bone); font:600 20px/1 var(--serif); white-space:nowrap; }
-.role { color:var(--bone); font-size:15px; line-height:1.2; }
+.role { display:flex; justify-content:space-between; gap:10px; color:var(--bone); font-size:15px; line-height:1.2; white-space:nowrap; } .role span:first-child { margin-right:auto; }
+.beats { color:#7be08f; } .fears { color:#ff9078; }
+.who { margin-right:40px; } #why { position:absolute; right:2px; top:0; width:46px; height:46px; background:none; pointer-events:auto; } #why::before { content:""; position:absolute; inset:8px; border:1px solid var(--bone); border-radius:50%; } #why { color:var(--bone); font:600 20px/1 var(--serif); }
+.about { margin-top:6px; padding-top:6px; border-top:1px solid var(--edge); font-size:15px; line-height:1.35; text-wrap:pretty; }
+#acts { display:flex; gap:9px; } #hold { pointer-events:auto; flex:0 0 36%; min-height:46px; padding:6px 10px; font-size:22px; background:linear-gradient(#6d5a35,#342a17); } #hold:active { background:#342a17; } #end { flex:1; }
 #card dl { display:flex; justify-content:space-between; gap:10px; margin-top:5px; }
 #card dl div { display:flex; align-items:baseline; gap:5px; }
 dt { font-size:14px; color:var(--dim); } dd { margin:0; font:600 19px/1 var(--serif); white-space:nowrap; }
@@ -48,8 +52,10 @@ dt { font-size:14px; color:var(--dim); } dd { margin:0; font:600 19px/1 var(--se
 .mark i { font:18px/1 "Segoe UI Symbol","Noto Sans Symbols 2",serif; } .mark b { font:600 18px/1 var(--serif); }
 .mark.done { opacity:.45; } .mark.chosen::after { background:#fff; }
 .mark.target::before { background:linear-gradient(#e0321b,#6a0b05); } .mark.target::after { background:#ffd9a0; } .mark.care::before { background:linear-gradient(#1f9a4d,#07401c); } .mark.care::after { background:#c8ffd6; } .mark.target { animation:beat 1s ease-in-out infinite; }
+.mark u { position:absolute; left:50%; top:-19px; transform:translateX(-50%); font:700 19px/1 sans-serif; text-decoration:none; text-shadow:0 0 3px #000,0 1px 4px #000; color:#7bff97; } .mark[data-edge="▼"] u { color:#ff8468; }
+.mark.hold::after { inset:-5px; background:#f4ecd6; }
 @keyframes beat { 50% { filter:brightness(1.5); } }
-#banner { position:fixed; left:0; right:0; top:17vh; text-align:center; font:600 clamp(42px,13vw,84px)/1 var(--serif); text-shadow:0 3px 10px #000,0 0 40px rgba(150,20,10,.8); opacity:0; transform:scale(1.25); transition:opacity .18s,transform .3s cubic-bezier(.2,1.5,.4,1); pointer-events:none; padding:0 12px; text-wrap:balance; }
+#banner { position:fixed; left:0; right:0; top:13vh; text-align:center; font:600 clamp(42px,13vw,84px)/1 var(--serif); text-shadow:0 3px 10px #000,0 0 40px rgba(150,20,10,.8); opacity:0; transform:scale(1.25); transition:opacity .18s,transform .3s cubic-bezier(.2,1.5,.4,1); pointer-events:none; padding:0 12px; text-wrap:balance; }
 #banner.on { opacity:1; transform:none; }
 #banner .sub { font:400 20px/1.3 var(--sans); margin-top:8px; text-shadow:0 1px 4px #000; }
 #banner.result { z-index:2; top:11vh; padding:26px 18px 30px; background:linear-gradient(transparent,rgba(5,5,8,.82) 18%,rgba(5,5,8,.82) 82%,transparent); font-size:clamp(36px,10.5vw,72px); }

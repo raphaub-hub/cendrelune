@@ -1,7 +1,7 @@
 // Bruitages : de vrais enregistrements (CC0), réunis dans un seul petit fichier fabriqué par tools/sons.mjs.
 import { clock } from './clock';
 
-type Name = 'degaine' | 'epee' | 'bouclier' | 'touche' | 'souffle' | 'homme' | 'mort' | 'femme' | 'femmeMort' | 'os' | 'pas' | 'de' | 'choix' | 'arbalete' | 'carreau' | 'charge' | 'ames' | 'lance' | 'feu' | 'spectre' | 'soin' | 'releve' | 'cor' | 'victoire' | 'tambour' | 'guerre' | 'clameur' | 'vent';
+type Name = 'degaine' | 'epee' | 'bouclier' | 'touche' | 'souffle' | 'homme' | 'mort' | 'rale' | 'chute' | 'file' | 'os' | 'pas' | 'de' | 'choix' | 'arbalete' | 'carreau' | 'charge' | 'ames' | 'lance' | 'feu' | 'spectre' | 'soin' | 'releve' | 'cor' | 'victoire' | 'tambour' | 'guerre' | 'clameur' | 'vent';
 type Entry = [number, number, number?];
 let ctx: AudioContext | null = null, out: GainNode, bed: GainNode;
 const bank = new Map<Name, AudioBuffer[]>(), loops = new Map<Name, number>();
@@ -39,7 +39,7 @@ export function setMuted(m: boolean) { sound.muted = m; if (ctx) out.gain.setTar
 document.addEventListener('visibilitychange', () => { if (ctx) void (document.hidden ? ctx.suspend() : ctx.resume()); });
 
 // dans une mêlée, vingt épées frappent à la fois : on limite la cadence de chaque son pour garder un bruit net
-const lastAt = new Map<Name, number>(), lastPick = new Map<Name, number>(), GAP: Partial<Record<Name, number>> = { pas: 0.06, de: 0.045, epee: 0.11, bouclier: 0.11, touche: 0.1, homme: 0.3, femme: 0.3, mort: 0.28, femmeMort: 0.28, os: 0.16, feu: 0.12, spectre: 0.16 };
+const lastAt = new Map<Name, number>(), lastPick = new Map<Name, number>(), GAP: Partial<Record<Name, number>> = { pas: 0.2, file: 0.09, de: 0.045, epee: 0.11, bouclier: 0.11, touche: 0.1, homme: 0.3, rale: 0.35, mort: 0.35, os: 0.16, feu: 0.12, spectre: 0.16 };
 export function play(name: Name, vol = 1, delay = 0) {
   const l = bank.get(name);
   if (!ctx || !l || sound.muted || clock.turbo || ctx.state !== 'running') return;

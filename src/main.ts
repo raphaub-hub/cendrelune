@@ -3,8 +3,8 @@ import { loadAll, uploadTextures } from './models';
 import { World } from './world';
 import { Fighter } from './fighter';
 import { banner as makeBanner, Crowd, type Figure } from './crowd';
-import { DEPLOY, SIDES, SIDE_COLORS, type Kind } from './units';
-import { alive, checkOver, def, diceOf, endTurn, fight, formation, gap, isRanged, mend, mendable, needed, newGame, place, points, radius, reachOf, settle, targets, TURNS, type Game, type Squad } from './rules';
+import { DEPLOY, FAMILIES, SIDES, SIDE_COLORS, type Kind } from './units';
+import { alive, canHold, checkOver, covered, def, diceOf, edge, endTurn, fight, formation, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
 import { Rig } from './camera';
 import { Post } from './post';
 import { Fx } from './fx';
@@ -142,17 +142,17 @@ const circleMat = () => new THREE.ShaderMaterial({
 });
 const disc = () => { const m = new THREE.Mesh(new THREE.CircleGeometry(1, 72).rotateX(-Math.PI / 2), circleMat()); m.renderOrder = 1; m.visible = false; scene.add(m); return m; };
 const setDisc = (m: THREE.Mesh, x: number, z: number, r: number, c: string, fill: number) => { const u = (m.material as THREE.ShaderMaterial).uniforms; m.position.set(x, 0.06, z); m.scale.setScalar(r); u.r.value = r; u.c.value.set(c); u.fill.value = fill; m.visible = true; };
-let reach: THREE.Mesh, aims: THREE.Mesh[] = [], ghosts: THREE.Mesh[] = [];
+let reach: THREE.Mesh, shrine: THREE.Mesh, aims: THREE.Mesh[] = [], ghosts: THREE.Mesh[] = [];
 
 // --- Pastilles au-dessus des escouades : lisibles même quand toute la table est à l'écran
 const marks = new Map<number, HTMLButtonElement>();
 function makeMarks() {
   $('#marks').replaceChildren();
   for (const s of game.squads) {
-    const b = document.createElement('button'), i = document.createElement('i'), n = document.createElement('b');
+    const b = document.createElement('button'), i = document.createElement('i'), n = document.createElement('b'), e = document.createElement('u');
     i.textContent = def(s).sign + '\uFE0E';
     b.className = 'mark side' + s.side;
-    b.append(i, n);
+    b.append(e, i, n);
     b.onclick = () => touch(s);
     marks.set(s.id, b);
     $('#marks').append(b);
@@ -186,9 +186,12 @@ function syncMarks() {
     b.lastElementChild!.textContent = s.size === 1 ? '♥' + (s.hp[0] ?? 0) : String(s.hp.length);
     b.classList.toggle('chosen', s === chosen);
     b.classList.toggle('target', can.includes(s));
+    // ▲ bonne cible, ▼ mauvaise cible pour l'unité choisie
+    b.dataset.edge = b.firstElementChild!.textContent = can.includes(s) ? ['▼', '', '▲'][edge(chosen!, s) + 1] : '';
+    b.classList.toggle('hold', !!s.hold);
     b.classList.toggle('care', care.includes(s));
     b.classList.toggle('done', mine && s.acted);
-    b.setAttribute('aria-label', `${def(s).name}, ${s.size === 1 ? `${s.hp[0] ?? 0} points de vie` : `${s.hp.length} figurines`}${can.includes(s) ? ', à portée' : care.includes(s) ? ', peut être soigné' : ''}`);
+    b.setAttribute('aria-label', `${def(s).name}, ${s.size === 1 ? `${s.hp[0] ?? 0} points de vie` : `${s.hp.length} figurines`}${s.hold ? ', tient la position' : ''}${can.includes(s) ? `, à portée${['. Mauvaise cible', '', '. Bonne cible'][edge(chosen!, s) + 1]}` : care.includes(s) ? ', peut être soigné' : ''}`);
   }
 }
 
@@ -211,22 +214,32 @@ const ahead = (s: Squad) => -formation(s.hp.length)[leader(s)][1];
 function showCard(s: Squad, foe = false) {
   const u = def(s), stats: [string, string][] = [['Dés', String(diceOf(s))], ['Force', String(u.force)], ['Armure', String(u.armour)], [u.range ? (u.magic ? 'Magie' : 'Tir') : 'Charge', cm(reachOf(s))]];
   $('#card h2').textContent = u.name;
-  $('#card .count').textContent = s.size === 1 ? '♥'.repeat(s.hp[0]) : `${s.hp.length} / ${s.size}`;
-  $('#card .role').textContent = u.role;
+  $('#card .count').textContent = s.size === 1 ? `♥ ${s.hp[0]}` : `${s.hp.length} / ${s.size}`;
+  const f = FAMILIES[u.family], foeOf = Object.values(FAMILIES).find(x => FAMILIES[x.beats] === f)!;
+  $('#card .role').replaceChildren(el('span', '', `${f.name} · ${u.role}`), el('span', 'beats', `▲ ${FAMILIES[f.beats].name}`), el('span', 'fears', `▼ ${foeOf.name}`));
+  $('#card .about').textContent = `${f.skill} : ${f.text} ▲ Fort contre ${FAMILIES[f.beats].many}. ▼ Craint ${foeOf.many}.${u.family === 'heros' || u.family === 'lourd' ? '' : ' Près d’une ruine ou d’une tombe, l’unité est à couvert des tirs et des sorts.'}`;
+  about(false);
+  $('#hold').hidden = foe || !canHold(s);
   $('#card dl').replaceChildren(...stats.map(([k, v]) => { const d = document.createElement('div'); d.append(el('dt', '', k), el('dd', '', v)); return d; }));
   $('#card').classList.toggle('foe', foe);
   $('#card').hidden = false;
 }
+function about(on: boolean) { $('#card .about').hidden = !on; $('#why').textContent = on ? '✕' : '?'; $('#why').setAttribute('aria-expanded', String(on)); }
+/** Ce que la place de l'unité lui apporte, en quelques mots. */
+const perks = (s: Squad) => `${covered(s) ? ' · à couvert' : ''}${led(game, s) ? ' · menée par un héros' : ''}`;
 function advise(s: Squad) {
+  if (s.hold) return hint('Position tenue jusqu’à ton prochain tour');
   if (s.acted) return hint('Cette unité a fini son tour');
   const t = targets(game, s).length, c = mendable(game, s).length;
   if (c) return hint(t ? 'Touche un allié en vert pour le soigner, ou un ennemi en rouge' : 'Touche un allié en vert pour le soigner');
   if (t) return hint(s.moved ? 'Touche un ennemi en rouge pour l’attaquer' : 'Touche le sol pour avancer, ou un ennemi en rouge');
-  hint(s.moved ? 'Personne à portée : choisis une autre unité' : 'Touche le sol dans le cercle');
+  hint(s.moved ? canHold(s) ? 'Personne à portée : tu peux tenir la position' : 'Personne à portée : choisis une autre unité' : 'Touche le sol dans le cercle');
 }
 function markGround() {
   for (const a of [...aims, ...ghosts]) a.visible = false;
   reach.visible = false;
+  const h = holder(game);
+  if (state === 'play' && game.over === undefined) setDisc(shrine, 0, 0, SHRINE.r, h === null ? '#cdbd98' : SIDE_COLORS[h], h === null ? 0.05 : 0.2); else shrine.visible = false;
   if (!chosen || state !== 'play') return;
   const c = chosen;
   if (!c.moved && !c.acted) setDisc(reach, c.x, c.z, def(c).move + ahead(c) + 0.6, SIDE_COLORS[c.side], 0.11);
@@ -265,8 +278,8 @@ function wholeTable() {
   rig.wholeTable();
   world.focusShadow(0, 0, 62);
   $('#back').hidden = true;
-  hint(game.over === undefined && !$('#intro').matches(':not(.gone)') ? game.turn === 1 && !game.side ? 'Un doigt : tourner · deux doigts : déplacer' : 'Choisis une escouade' : '');
-  refresh(); syncMarks();
+  hint(game.over === undefined && !$('#intro').matches(':not(.gone)') ? game.turn === 1 ? (game.side ? 'Finis ton tour sur la place de l’Ange : +25 points' : 'Un doigt : tourner · deux doigts : déplacer') : 'Choisis une unité' : '');
+  markGround(); refresh(); syncMarks();
 }
 /** Une escouade a été touchée, sur la table ou par sa pastille. */
 function touch(s: Squad) {
@@ -300,7 +313,7 @@ function propose(s: Squad, x: number, z: number) {
   if (!to || Math.hypot(to.x - s.x, to.z - s.z) < 0.6) { plan = null; hint(to ? 'Vise un peu plus loin' : 'Pas assez de place ici'); markGround(); syncMarks(); return; }
   plan = { ...to, face: Math.hypot(to.x - s.x, to.z - s.z) > 0.6 ? Math.atan2(to.x - s.x, to.z - s.z) : face, tap: { x, z } };
   const n = targets(game, at(s)).length;
-  hint(`Touche encore pour valider${n ? ` · ${n} ${n > 1 ? 'ennemis' : 'ennemi'} à portée` : ''}`);
+  hint(`Touche encore pour valider${n ? ` · ${n} ${n > 1 ? 'ennemis' : 'ennemi'} à portée` : ''}${perks(at(s))}`);
   markGround(); syncMarks();
 }
 const confirms = (s: Squad, x: number, z: number) => {
@@ -336,7 +349,7 @@ async function moveTo(s: Squad) {
 }
 
 async function attack(a: Squad, t: Squad, forced?: { dice?: number[]; back?: number[] }) {
-  const r = fight(a, t, Math.random, forced), view = { x: rig.focus.x, z: rig.focus.z, dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch };
+  const r = fight(game, a, t, Math.random, forced), view = { x: rig.focus.x, z: rig.focus.z, dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch };
   state = 'film';
   hint('');
   release();
@@ -381,6 +394,17 @@ async function care(a: Squad, t: Squad, forced?: number[]) {
   endFilm([a, t], a.x, a.z, view);
   hint(m.raised ? `${m.raised} ${m.raised > 1 ? 'compagnons relevés' : 'compagnon relevé'}` : m.given ? `${m.given} ♥ rendus` : 'Le soin a échoué');
 }
+/** Les lourds plantent leurs boucliers : c'est leur action du tour. */
+function stand(s: Squad) {
+  if (state !== 'play' || !canHold(s)) return;
+  plan = null;
+  hold(s);
+  play('bouclier'); play('bouclier', 0.8, 0.18); play('chute', 0.7, 0.3);
+  const c = new THREE.Vector3(s.x, 0, s.z);
+  void magic.wave(c, radius(s.hp.length) + 3, SIDE_COLORS[s.side], 0.9);
+  for (const f of awake.get(s.id)?.f ?? []) { f.play(def(s).defend === 'shield' ? 'Idle_Shield_Loop' : 'Sword_Block', { once: true, fade: 0.12 }); fx.puff(f.pos, 2); }
+  showCard(s); markGround(); syncMarks(); advise(s);
+}
 /** Retour à la table après une scène. */
 function endFilm(who: Squad[], x: number, z: number, view: { dist: number; yaw: number; pitch: number }) {
   for (const s of who) sleep(s);
@@ -398,7 +422,7 @@ function endFilm(who: Squad[], x: number, z: number, view: { dist: number; yaw: 
   rig.update(10);
   world.focusShadow(rig.focus.x, rig.focus.z, 26);
   for (const q of ['#top', '#end', '#marks', '#back']) $(q).hidden = false;
-  refresh(); syncMarks(); syncTurn();
+  refresh(); markGround(); syncMarks(); syncTurn();
   fade(false);
 }
 function syncTurn() {
@@ -427,11 +451,12 @@ function next() {
   play('choix');
   if (game.over !== undefined) { begin(); return; }
   release();
-  endTurn(game);
+  const was = game.side, scored = endTurn(game);
   syncTurn();
   if (game.over !== undefined) { void finish(); return; }
   rig.home = game.side ? Math.PI : 0;
   wholeTable();
+  if (scored) { hint(`${SIDES[was]} tiennent la place de l’Ange : +${SHRINE.points}`); play('cor', 0.7); }
   void announce();
 }
 function begin() {
@@ -497,6 +522,8 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('wheel', e => { e.preventDefault(); if (state === 'play') rig.pinch(e.deltaY < 0 ? 1.1 : 0.9); }, { passive: false });
 $('#back').onclick = () => { if (state !== 'play') return; play('choix'); wholeTable(); };
 $('#end').onclick = next;
+$('#hold').onclick = () => { if (chosen) stand(chosen); };
+$('#why').onclick = () => { play('choix'); about(!!$('#card .about').hidden); };
 $('#skip').onclick = () => { clock.turbo = true; fade(true); };
 $('#mute').onclick = () => { setMuted(!sound.muted); $('#mute').classList.toggle('off', sound.muted); };
 
@@ -527,7 +554,7 @@ function advance(real: number) {
   rig.update(real);
   world.update(clock.time, rig.cam, rig.looking);
   hitFlash *= Math.exp(-real * 11);
-  for (const m of [reach, ...aims, ...ghosts]) (m.material as THREE.ShaderMaterial).uniforms.t.value = clock.time;
+  for (const m of [reach, shrine, ...aims, ...ghosts]) (m.material as THREE.ShaderMaterial).uniforms.t.value = clock.time;
   for (const f of flags) f.children[0].rotation.y = Math.sin(clock.time * 1.3 + f.position.x) * 0.16;
   const k = game.squads.map(s => (isNear(s) ? 1 : 0)).join('');
   if (k !== nearKey) { nearKey = k; refresh(); }
@@ -573,6 +600,7 @@ async function boot() {
   dice = new Dice(scene);
   crowd = new Crowd(scene);
   reach = disc();
+  shrine = disc();
   ghosts = Array.from({ length: 12 }, disc);
   magic = new Magic(scene);
   const kinds = [...new Set(DEPLOY.map(d => d[0]))];
@@ -614,7 +642,7 @@ async function boot() {
   start.onclick = () => { startAudio(); background('vent', 0.5, 3); $('#intro').classList.add('gone'); for (const q of ['#top', '#end', '#marks']) $(q).hidden = false; state = 'play'; wholeTable(); void announce(); };
   const hooks = {
     select: (i: number) => select(game.squads[i]), propose: (i: number, x: number, z: number) => propose(game.squads[i], x, z), moveTo: (i: number) => moveTo(game.squads[i]), care: (i: number, j: number, forced?: number[]) => care(game.squads[i], game.squads[j], forced), get plan() { return plan; }, attack: (i: number, j: number, forced?: { dice?: number[]; back?: number[] }) => attack(game.squads[i], game.squads[j], forced),
-    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rig, scene, renderer, clock, needed, isRanged, get game() { return game; }, get state() { return state; },
+    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rouse: (i: number) => rouse(game.squads[i], false), rig, scene, renderer, clock, odds, isRanged, hold: (i: number) => { select(game.squads[i]); stand(game.squads[i]); }, get game() { return game; }, get state() { return state; },
     mesure: () => ({ qualite: quality, etat: state, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, perdu: lost }),
   };
   if (test) {

@@ -63,6 +63,10 @@ export class Rig {
     this.range = o.range ?? Math.max(2.2, pos.distanceTo(look) * 0.45);
     if (o.cut) { this.pos.copy(pos); this.look.copy(look); this.fov = fov; }
   }
+  /** Déplace tout le plan d'un bloc, pour suivre l'action. */
+  nudge(d: THREE.Vector3) { this.pos.add(d); this.look.add(d); }
+  /** Recule (ou avance) le long de l'axe de visée. */
+  back(l: number) { const d = this.toPos.clone().sub(this.toLook).normalize().multiplyScalar(l); this.toPos.add(d); this.pos.add(d); }
   /** point regardé en ce moment */
   get looking() { return this.look; }
   get focusDistance() { return this.pos.distanceTo(this.look); }

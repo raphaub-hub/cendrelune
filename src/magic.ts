@@ -81,7 +81,8 @@ export class Magic {
   wave(p: THREE.Vector3, r: number, col: string, dur = 0.8) { const s = this.make('wave', 'plane', col); s.mesh.position.set(p.x, 0.1, p.z); s.mesh.scale.setScalar(r); return this.run(s, dur); }
   /** Deux flammes emboîtées, pour l'épaisseur. */
   fire(p: THREE.Vector3, r: number, h: number, col: string, dur = 1.2) { return Promise.all([1, 0.62].map((m, i) => { const s = this.make('fire', 'tube', col); s.mesh.position.set(p.x, 0, p.z); s.mesh.rotation.y = i * 2 + Math.random() * 6; s.mesh.scale.set(r * m, h * (i ? 1.15 : 1), r * m); return this.run(s, dur * (i ? 0.85 : 1)); })); }
-  light(p: THREE.Vector3, r: number, h: number, col: string, dur = 2) { return Promise.all([1, 0.55].map(m => { const s = this.make('light', 'tube', col); s.mesh.position.set(p.x, 0.05, p.z); s.mesh.scale.set(r * m, h, r * m); return this.run(s, dur); })); }
+  /** force : en dessous de 1, un simple halo qui laisse voir les figurines */
+  light(p: THREE.Vector3, r: number, h: number, col: string, dur = 2, force = 1) { return Promise.all([1, 0.55].map(m => { const s = this.make('light', 'tube', col); (s.u.c.value as THREE.Color).multiplyScalar(force); s.mesh.position.set(p.x, 0.05, p.z); s.mesh.scale.set(r * m, h, r * m); return this.run(s, dur); })); }
   /** Orbe à guider soi-même ; à retirer avec remove(). */
   orb(p: THREE.Vector3, r: number, col: string) { const s = this.make('orb', 'ball', col); s.mesh.position.copy(p); s.mesh.scale.setScalar(0.001); void tween(0.35, k => s.mesh.scale.setScalar(r * easeOut(k))); return s; }
   update(dt: number) { for (const s of this.live) s.u.t.value += dt; }

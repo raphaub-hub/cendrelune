@@ -1,0 +1,11 @@
+// Planche d'une animation, vue de côté : node tools/poses.mjs <image.png> <escouade> <clip,clip…> ; affiche aussi la hauteur des hanches
+import { chromium } from 'playwright-core'; import { preview } from 'vite';
+const [,, out, who, names] = process.argv, server = await preview({ preview: { port: 4977, strictPort: true }, logLevel: 'error' });
+const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: { width: 240, height: 220 } });
+await p.goto('http://localhost:4977/?test'); await p.waitForFunction(() => window.jeu, null, { timeout: 45000 }); await p.evaluate(() => { document.querySelector('#intro').remove(); document.querySelectorAll('#marks,#dock,#top,#end').forEach(e => { e.style.display = 'none'; }); });
+const im = [];
+for (const n of names.split(',')) {
+  console.log(n, await p.evaluate(([who, n]) => { const j = window.jeu; j.set(who, { x: 14, z: 30, face: 0 }); const f = window.f = j.rouse(who)[0]; const c = f.body.clips[n], t = c.tracks.find(t => /hips\.position/.test(t.name)), h = f.body.clips.Sword_Idle.tracks.find(t => /hips\.position/.test(t.name)).values[1]; return c.duration.toFixed(2) + ' s ' + (t ? Array.from({ length: 11 }, (_, i) => (t.values[Math.round(i / 10 * (t.times.length - 1)) * 3 + 1] / h).toFixed(2)).join(' ') : 'sans hanches'); }, [+who, n]));
+  for (let i = 0; i < 8; i++) { await p.evaluate(async ([n, k]) => { const f = window.f, j = window.jeu; f.play(n, { once: true, fade: 0, speed: 0.0001, at: f.body.clips[n].duration * k }); j.rig.shot(f.pos.clone().set(f.pos.x + 6.5, 1.9, f.pos.z), f.pos.clone().setY(1.1), 36, { cut: true, range: 30 }); await j.step(0.04); }, [n, i / 7 * 0.999]); im.push([n + ' ' + i, await p.screenshot({ type: 'jpeg' })]); }
+}
+const q = await b.newPage({ viewport: { width: 1500, height: 300 } }); await q.setContent('<body style="margin:0;display:grid;grid-template-columns:repeat(8,1fr);gap:2px;font:11px sans-serif">' + im.map(([n, i]) => `<div><img style="width:100%;display:block" src="data:image/jpeg;base64,${i.toString('base64')}">${n}</div>`).join('')); await q.screenshot({ path: out, fullPage: true }); await b.close(); await server.close(); process.exit(0);

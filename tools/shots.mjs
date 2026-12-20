@@ -19,8 +19,8 @@ if (await p.evaluate(() => !!window.jeu)) {
   await p.click('#start'); await p.waitForTimeout(650); await step(0.8);
   if (scene === 'table') {
     await snap('annonce'); await step(2); await snap('table');
-    for (const i of [1, 0, 3]) { await p.evaluate(i => window.jeu.select(i), i); await step(2); await p.waitForTimeout(300); await snap('escouade ' + i); }
-    await p.evaluate(() => { const j = window.jeu; j.set(6, { x: 2, z: 13 }); j.select(1); }); await step(1.5); await snap('cible');
+    for (const i of [1, 0, 3, 2]) { await p.evaluate(i => window.jeu.select(i), i); await step(2); await p.waitForTimeout(300); await snap('escouade ' + i); }
+    await p.evaluate(() => { const j = window.jeu; j.set(6, { x: 2, z: 13 }); j.set(9, { x: 12, z: 14 }); j.select(1); }); await step(1.5); await snap('cible'); await p.click('#why', { timeout: 3000 }).catch(e => bad.push(e.message)); await step(0.2); await snap('fiche ouverte'); await p.evaluate(() => window.jeu.hold(2)); await step(0.4); await snap('tenir'); await step(1); await p.evaluate(() => window.jeu.wholeTable()); await step(1.5); await snap('table, ligne tenue');
     await p.evaluate(() => { const j = window.jeu; j.next(); }); await step(2.6); await snap('tour des morts');
   } else if (scene === 'accueil') { await step(2); await snap('table');
   } else if (scene === 'marche') {

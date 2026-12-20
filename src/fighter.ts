@@ -16,6 +16,14 @@ export class Fighter {
   /** recul et bascule sous les chocs, qui s'amortissent tout seuls */
   private shove = new THREE.Vector3(); private tilt = new THREE.Vector2();
   down = false; busy = 0;
+  /** renversé, pas encore relevé */
+  floored = false;
+  /** chancelle sans tomber : on a encore besoin de lui tout de suite */
+  steady = false;
+  /** dernier geste de combat, pour ne pas le refaire aussitôt */
+  last = '';
+  /** tête rejetée vers le ciel, de 0 à 1 */
+  gaze = 0;
   private censer?: THREE.Object3D; private swing = 0; private before = new THREE.Vector3();
 
   constructor(public kind: Kind, detail: number) {
@@ -27,7 +35,7 @@ export class Fighter {
     this.group.add(this.body.root);
   }
   reset(x: number, z: number, face: number, y = 0) {
-    this.mixer.stopAllAction(); this.current = undefined; this.clip = ''; this.down = false; this.busy = 0;
+    this.mixer.stopAllAction(); this.current = undefined; this.clip = ''; this.down = this.floored = this.steady = false; this.busy = this.gaze = 0;
     this.pos.set(x, y, z); this.face = this.wantFace = face; this.shove.set(0, 0, 0); this.tilt.set(0, 0); this.swing = 0;
     this.group.visible = true;
     this.idle(0);
@@ -49,7 +57,7 @@ export class Fighter {
     return c.duration / (o.speed ?? 1);
   }
   idle(fade = 0.25) { this.play(this.def.idle, { fade, at: R(0, 1.2), speed: R(0.9, 1.1) }); }
-  guard(fade = 0.22) { if (!this.down && this.clip !== this.def.guard) this.play(this.def.guard, { fade, at: R(0, 1.2), speed: R(0.95, 1.25) }); }
+  guard(fade = 0.22) { if (!this.down && !this.floored && this.clip !== this.def.guard) this.play(this.def.guard, { fade, at: R(0, 1.2), speed: R(0.95, 1.25) }); }
   lookAt(p: THREE.Vector3, now = false) { this.wantFace = Math.atan2(p.x - this.pos.x, p.z - this.pos.z); if (now) this.face = this.wantFace; }
   lookTo(a: number) { this.wantFace = a; }
   /** choc reçu : d = direction, k = force */
@@ -59,8 +67,9 @@ export class Fighter {
   update(dt: number) {
     if (!this.group.visible) return;
     this.mixer.update(dt);
+    if (this.gaze) { this.body.bones.neck.rotateX(-0.45 * this.gaze); this.body.bones.head.rotateX(-0.5 * this.gaze); }
     let d = this.wantFace - this.face; d = Math.atan2(Math.sin(d), Math.cos(d));
-    if (!this.down) this.face += d * (1 - Math.exp(-11 * dt));
+    if (!this.down && !this.floored) this.face += d * (1 - Math.exp(-11 * dt));
     const k = Math.exp(-dt * 5.5); this.shove.multiplyScalar(k); this.tilt.multiplyScalar(Math.exp(-dt * 7));
     this.sync();
     this.hang(dt);
