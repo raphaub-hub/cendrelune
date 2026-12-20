@@ -29,7 +29,7 @@ const bony = {
 export const UNITS: Record<Kind, UnitDef> = {
   garde: {
     model: 'Knight', name: 'Garde de la Lune', lore: 'Tient la ligne quand tous les autres reculent.', side: 0, hp: 3, paint: '#2f62b8',
-    cloth: [[0, 1], [1, 1], [0, 2]], metal: [...advMetal, [7, 0]], leather: [[6, 0], [5, 1], [6, 1], [7, 1]], metalCol: '#a3b0bf', shadowFace: '#7fc4ff',
+    cloth: [[0, 1], [1, 1], [0, 2], [7, 0]], metal: advMetal, leather: [[6, 0], [5, 1], [6, 1], [7, 1]], metalCol: '#a3b0bf', shadowFace: '#7fc4ff',
     idle: 'Idle_Combat', guard: 'block',
     attack: { type: 'melee', clip: '1H_Melee_Attack_Slice_Diagonal', at: 0.42, finisher: '1H_Melee_Attack_Jump_Chop', finAt: 0.68 },
   },
