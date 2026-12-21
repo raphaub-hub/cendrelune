@@ -6,9 +6,10 @@ const [,, out, site] = process.argv, port = 4800 + Math.floor(Math.random() * 90
 const b = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist'] });
 const room = String(Math.floor(Math.random() * 10000)).padStart(4, '0'), log = [], ok = (n, v) => { console.log(v ? 'OK   ' : 'ÉCHEC', n); if (!v) fails++; };
 let fails = 0;
-const ctx = await b.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+// sans réseau, les deux pages partagent un contexte (pour se parler) ; par internet, chacune a le sien, comme deux téléphones
+const phone = () => b.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true }), ctx = await phone();
 const open = async name => {
-  const p = await ctx.newPage();
+  const p = await (site ? await phone() : ctx).newPage();
   p.on('pageerror', e => log.push(name + ' ' + e.message)); p.on('console', m => { if (m.type() === 'error') log.push(name + ' ' + m.text().slice(0, 200)); });
   await p.goto(site ? `${site}?mesure` : `http://localhost:${port}/?mesure&local=${room}`); await p.waitForSelector('#start:not([disabled])', { timeout: 60000 });
   return p;
