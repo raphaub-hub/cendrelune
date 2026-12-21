@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d16">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Cendrelune</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b0d16'/><circle cx='16' cy='16' r='10' fill='%23f2b261'/><circle cx='20' cy='13' r='8.5' fill='%230b0d16'/></svg>">
+  <script type="module" crossorigin src="./assets/index-DqNeCk71.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-cpxO2aFc.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="marks" hidden></div>
+  <div id="fade"></div>
+  <div id="bars"><i></i><i></i></div>
+  <header id="top" hidden>
+    <button id="back" class="round" aria-label="Voir toute la table" hidden>←</button>
+    <p id="status"><b id="turn"></b><span id="score" aria-label="Points détruits, vivants contre morts"></span></p>
+    <button id="mute" class="round" aria-label="Couper ou remettre le son">♪</button>
+  </header>
+  <div id="banner" role="status"></div>
+  <div id="dock">
+    <p id="hint" role="status"></p>
+    <section id="card" hidden>
+      <div class="who"><h2></h2><span class="count"></span><button id="why" aria-label="À quoi sert cette unité ?" aria-expanded="false">?</button></div>
+      <div class="line"><p class="role"></p><dl></dl></div>
+      <p class="about" hidden></p>
+    </section>
+    <div id="acts"><button id="hold" class="main" hidden>Tenir</button><button id="strike" class="main" hidden>Attaquer</button><button id="power" class="main" hidden></button><button id="end" class="main" hidden>Fin du tour</button></div>
+  </div>
+  <button id="skip" hidden>Passer ⏭</button>
+  <section id="intro">
+    <h1>Cendrelune</h1>
+    <p>La nuit est tombée sur l’abbaye. Les morts, eux, se relèvent.</p>
+    <div id="armies" aria-label="Les deux armées : touche un blason pour changer">
+      <button class="army" data-i="0"><img alt=""><span></span></button>
+      <b>contre</b>
+      <button class="army" data-i="1"><img alt=""><span></span></button>
+    </div>
+    <button id="resume" class="main second" hidden></button>
+    <button id="start" class="main" disabled>Préparation…</button>
+    <button id="duo" class="main second" hidden>Jouer à deux téléphones</button>
+    <div id="lobby" hidden>
+      <div id="codeBox" hidden><span>Code de la partie</span><b id="code"></b></div>
+      <div id="joinBox">
+        <button id="host" class="main">Créer une partie</button>
+        <p class="or">ou rejoindre avec le code reçu (celui qui crée choisit les armées)</p>
+        <div class="join"><input id="joinCode" maxlength="4" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0000" aria-label="Code de la partie, 4 chiffres"><button id="join" class="main">Rejoindre</button></div>
+      </div>
+      <p id="duoSay" role="status"></p>
+    </div>
+    <button id="showCredits" class="link">Crédits</button>
+  </section>
+  <dialog id="credits" aria-labelledby="creditsTitle">
+    <h2 id="creditsTitle">Crédits</h2>
+    <p>Projet personnel, gratuit et sans but commercial. Les modèles ci-dessous ont été allégés, recolorés et réanimés pour le jeu. Merci à leurs auteurs.</p>
+    <ul></ul>
+    <p>Animations : Quaternius, Universal Animation Library (CC0). Matières du sol : Poly Haven (CC0). Bruitages : OpenGameArt (CC0), par artisticdude, rubberduck, StarNinjas et d’autres. Police : Grenze Gotisch, Omnibus-Type (OFL). Partie à distance : PeerJS (MIT).</p>
+    <form method="dialog"><button class="main">Fermer</button></form>
+  </dialog>
+</body>
+</html>
