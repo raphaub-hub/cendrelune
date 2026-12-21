@@ -1,11 +1,11 @@
 // Les règles, sans aucun affichage : une partie est un simple objet, qu'on pourra envoyer d'un téléphone à l'autre.
-import { DEPLOY, FAMILIES, UNITS, type Kind, type Side } from './units';
+import { ARMIES, FAMILIES, UNITS, type ArmyId, type Kind, type Side } from './units';
 
 export const BOARD = { w: 75, d: 100 }, TURNS = 5, CHARGE = 13, STEP = 2.35;
 /** La place de l'Ange : qui y a le plus de figurines à la fin de son tour marque des points. */
 export const SHRINE = { r: 11, points: 25 };
 export interface Squad { id: number; kind: Kind; side: Side; hp: number[]; size: number; x: number; z: number; face: number; moved: boolean; acted: boolean; /** place de chaque figurine par rapport au centre, quand le décor a déformé les rangs */ spots?: [number, number][]; /** tient la position jusqu'à son prochain tour */ hold?: boolean }
-export interface Game { turn: number; side: Side; squads: Squad[]; over?: Side | 2; /** armée qui a joué en premier */ first: Side; /** points gagnés à la place de l'Ange */ held: [number, number]; /** grand pouvoir déjà utilisé, par camp */ used: [boolean, boolean]; }
+export interface Game { turn: number; side: Side; squads: Squad[]; over?: Side | 2; /** armée qui a joué en premier */ first: Side; /** points gagnés à la place de l'Ange */ held: [number, number]; /** grand pouvoir déjà utilisé, par camp */ used: [boolean, boolean]; /** l'armée de chaque camp */ armies: [ArmyId, ArmyId]; /** escouades qui ont entendu le Cri de guerre, jusqu'à la fin du tour */ rage?: number[] }
 export interface Disc { x: number; z: number; r: number }
 export interface Fight { ranged: boolean; dice: number[]; need: number; hits: number; back: number[]; backNeed: number; backHits: number; /** figurines perdues et blessées sans mourir, de chaque côté */ dead: number; hurt: number; backDead: number; backHurt: number; /** points de vie perdus */ lost: number; backLost: number; /** ce qui a aidé ou gêné l'attaque */ why: { base: string; dice: string[]; ease: string[]; hard: string[] } }
 export interface Mend { dice: number[]; need: number; hits: number; /** figurines remises debout, et points de vie rendus en tout */ raised: number; given: number }
@@ -82,18 +82,21 @@ export function regroup(g: Game, s: Squad) {
   if (p) Object.assign(s, p);
 }
 
-export function newGame(walls: Disc[], first: Side = 0): Game {
-  const g: Game = { turn: 1, side: first, first, squads: [], held: [0, 0], used: [false, false] };
+/** Le camp du bas (0) se déploie tel que décrit ; celui du haut (1), retourné. */
+export const DEFAULT_ARMIES: [ArmyId, ArmyId] = ['vivants', 'morts'];
+export function newGame(walls: Disc[], first: Side = 0, armies: [ArmyId, ArmyId] = DEFAULT_ARMIES): Game {
+  const g: Game = { turn: 1, side: first, first, squads: [], held: [0, 0], used: [false, false], armies: [...armies] };
   relief = walls;
-  DEPLOY.forEach(([kind, n, x, z], id) => {
-    const u = UNITS[kind], s: Squad = { id, kind, side: u.side, hp: Array(n).fill(u.hp), size: n, x, z, face: u.side ? 0 : Math.PI, moved: false, acted: false };
+  for (const side of [0, 1] as Side[]) for (const [kind, n, x0, z0] of ARMIES[armies[side]].deploy) {
+    const x = side ? -x0 : x0, z = side ? -z0 : z0, s: Squad = { id: g.squads.length, kind, side, hp: Array(n).fill(UNITS[kind].hp), size: n, x, z, face: side ? 0 : Math.PI, moved: false, acted: false };
     g.squads.push(s);
-    if (!n) return; // en réserve
+    if (!n) continue; // en réserve
     const p = settle(g, s, x, z, walls, 12, s.face);
     if (p) Object.assign(s, p);
-  });
+  }
   return g;
 }
+export const armyName = (g: Game, side: Side) => ARMIES[g.armies[side]].name;
 
 export const reachOf = (s: Squad) => def(s).range ?? CHARGE;
 /** Ennemis que l'escouade peut attaquer depuis sa place. */
@@ -121,6 +124,7 @@ export function odds(g: Game, a: Squad, b: Squad) {
   const base = `${a.hp.length > 1 ? `${a.hp.length} figurines × ${def(a).dice} dés` : `${def(a).dice} dés`}`;
   if (led(g, a)) { const k = Math.min(2, a.hp.length); n += k; dice.push(`+${k} : un héros mène l’attaque`); }
   if (!ranged && swarming(a, b)) { const k = Math.min(3, a.hp.length); n += k; dice.push(`+${k} : trois fois plus nombreux, ils submergent l’ennemi`); }
+  if (!ranged && g.rage?.includes(a.id)) { const k = Math.min(RAGE, a.hp.length); n += k; dice.push(`+${k} : le Cri de guerre les rend furieux`); }
   if (e > 0) ease.push(`${FAMILIES[def(a).family].many} bat ${FAMILIES[def(b).family].many}`.replace(/^(les .*) bat/, '$1 battent'));
   if (e < 0) hard.push(`${FAMILIES[def(a).family].many} craint ${FAMILIES[def(b).family].many}`.replace(/^(les .*) craint/, '$1 craignent'));
   if (ranged && def(a).family === 'tir' && !a.moved) { need--; ease.push('ils ont pris le temps de viser'); }
@@ -201,11 +205,12 @@ export function hold(s: Squad) { s.hold = s.moved = s.acted = true; }
 /** Les grands pouvoirs : un par armée, une fois par partie ; c'est l'action du lanceur pour ce tour. */
 export const POWERS: Partial<Record<Kind, { name: string; verb: string; text: string }>> = {
   culte: { name: 'Invocation', verb: 'Invoquer', text: 'une fois par partie, Frère Silence fait surgir de terre une compagnie de 5 Relevés près de lui ; elle agit au tour suivant.' },
+  chef: { name: 'Cri de guerre', verb: 'Hurler', text: 'une fois par partie, les alliés à moins de 24 cm du Grand-Croc lancent jusqu’à 3 dés de plus au corps à corps jusqu’à la fin du tour.' },
   peste: { name: 'Bénédiction', verb: 'Bénir', text: 'une fois par partie, chaque allié à moins de 24 cm du Médecin reçoit 3 dés de soin : chaque 4 ou plus rend 1 ♥ ou relève une figurine.' },
 };
 export const SUMMONED = 5;
 const reserve = (g: Game, side: Side) => g.squads.find(o => o.side === side && o.size === 0);
-export const canPower = (g: Game, s: Squad) => g.over === undefined && alive(s) && !s.acted && !g.used[s.side] && (s.kind === 'peste' || (s.kind === 'culte' && !!reserve(g, s.side)));
+export const canPower = (g: Game, s: Squad) => g.over === undefined && alive(s) && !s.acted && !g.used[s.side] && !!POWERS[s.kind] && (s.kind !== 'culte' || !!reserve(g, s.side));
 /** La compagnie surgit entre le nécromancien et l'ennemi le plus proche ; null s'il n'y a pas la place. */
 export function summon(g: Game, s: Squad): Squad | null {
   const r = reserve(g, s.side), foe = g.squads.filter(o => o.side !== s.side && alive(o)).sort((a, b) => Math.hypot(a.x - s.x, a.z - s.z) - Math.hypot(b.x - s.x, b.z - s.z))[0];
@@ -223,7 +228,16 @@ export function summon(g: Game, s: Squad): Squad | null {
 /** Portée de la Bénédiction, d'escouade à escouade. */
 export const BLESS = 16;
 export const blessable = (g: Game, s: Squad) => g.squads.filter(o => o !== s && o.side === s.side && alive(o) && gap(s, o) <= BLESS);
-export const BLESS_DICE = 3;
+export const BLESS_DICE = 3, RAGE = 3;
+/** Le Cri de guerre : les alliés proches frapperont plus fort jusqu'à la fin du tour. */
+export function roar(g: Game, s: Squad) {
+  if (!canPower(g, s)) return [];
+  const near = blessable(g, s);
+  g.rage = near.map(o => o.id);
+  g.used[s.side] = true;
+  s.moved = s.acted = true;
+  return near;
+}
 /** Tous les alliés proches reçoivent leurs dés de soin ; rend, pour chacun, le soin obtenu. */
 export function bless(g: Game, s: Squad, rnd = Math.random, forced?: number[][]) {
   if (!canPower(g, s)) return [];
@@ -238,6 +252,7 @@ export function bless(g: Game, s: Squad, rnd = Math.random, forced?: number[][])
 }
 export function endTurn(g: Game) {
   const scored = holder(g) === g.side;
+  g.rage = undefined;
   if (scored) g.held[g.side] += SHRINE.points;
   if (g.side !== g.first) g.turn++;
   g.side = (1 - g.side) as Side;

@@ -33,6 +33,11 @@
   <section id="intro">
     <h1>Cendrelune</h1>
     <p>La nuit est tombée sur l’abbaye. Les morts, eux, se relèvent.</p>
+    <div id="armies" aria-label="Les deux armées : touche un blason pour changer">
+      <button class="army" data-i="0"><img alt=""><span></span></button>
+      <b>contre</b>
+      <button class="army" data-i="1"><img alt=""><span></span></button>
+    </div>
     <button id="resume" class="main second" hidden></button>
     <button id="start" class="main" disabled>Préparation…</button>
     <button id="duo" class="main second" hidden>Jouer à deux téléphones</button>
@@ -40,7 +45,7 @@
       <div id="codeBox" hidden><span>Code de la partie</span><b id="code"></b></div>
       <div id="joinBox">
         <button id="host" class="main">Créer une partie</button>
-        <p class="or">ou rejoindre avec le code reçu</p>
+        <p class="or">ou rejoindre avec le code reçu (celui qui crée choisit les armées)</p>
         <div class="join"><input id="joinCode" maxlength="4" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="0000" aria-label="Code de la partie, 4 chiffres"><button id="join" class="main">Rejoindre</button></div>
       </div>
       <p id="duoSay" role="status"></p>

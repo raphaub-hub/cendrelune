@@ -10,6 +10,7 @@ import { background, play } from './sound';
 import { arc, type Magic } from './magic';
 import { turn, type Fighter } from './fighter';
 import { BOARD, def, type Fight, type Mend, type Squad } from './rules';
+import { ARMIES } from './units';
 
 
 /** Écran de résultat : un titre, au plus une ligne et des pastilles, et l'explication derrière un « ? ». */
@@ -63,7 +64,7 @@ export function mendDice(s: Stage, A: Squad, m: Mend) {
 /** La voix de chacun : cris d'hommes, râles d'outre-tombe, ou cliquetis d'os. */
 function voice(f: Fighter, dead: boolean) {
   if (f.def.bones) play('os', dead ? 1 : 0.5);
-  else if (f.def.side) play('rale', dead ? 1 : 0.55);
+  else if (ARMIES[f.def.army].voice === 'rale') play('rale', dead ? 1 : 0.55);
   else play(dead ? 'mort' : 'homme');
 }
 
@@ -168,8 +169,8 @@ async function strike(s: Stage, by: Fighter, to: Fighter, res: Res, big = false)
     else { to.knock(d, bash ? 0.45 : 0.16); by.knock(d, -0.1); play(to.def.defend === 'shield' || bash ? 'bouclier' : 'epee'); s.fx.sparks(p, d.clone().negate(), 12, '#ffd9a0', 0.5); }
   } else {
     play('touche');
-    s.fx.sparks(p, d, res === 'dead' ? 26 : 16, to.def.side ? '#8dffc0' : '#ffb050', 0.6);
-    s.fx.puff(to.pos, 4, to.def.side ? '#b7a98a' : '#8d8071');
+    s.fx.sparks(p, d, res === 'dead' ? 26 : 16, ARMIES[to.def.army].spark, 0.6);
+    s.fx.puff(to.pos, 4, ARMIES[to.def.army].dust);
     if (res === 'dead') die(s, to, d);
     else {
       voice(to, false);
@@ -225,7 +226,7 @@ function die(s: Stage, f: Fighter, d: THREE.Vector3) {
   void tween(0.5, k => f.pos.copy(o).addScaledVector(d, l * ease(k)));
   void wait(0.75).then(() => s.fx.puff(f.pos, 7, '#8d8071'));
   // l'âme s'échappe
-  void wait(0.9).then(() => s.fx.motes(at(f.pos, 0.3), 12, f.def.side ? '#3dff8e' : '#9fb8ff', 0.6));
+  void wait(0.9).then(() => s.fx.motes(at(f.pos, 0.3), 12, ARMIES[f.def.army].glow, 0.6));
   voice(f, true);
 }
 
@@ -416,7 +417,7 @@ export async function melee(s: Stage, A: Squad, D: Squad, f: Fight) {
   s.fade(false);
   play('cor'); play('degaine', 1, 0.55);
   background('guerre', 0.55, 0.5);
-  s.fx.motes(at(a0, 0.4), 20, A.side ? '#b06aff' : '#7fa4ff', spread);
+  s.fx.motes(at(a0, 0.4), 20, ARMIES[def(A).army].glow, spread);
   // ceux d'en face lèvent boucliers et lames
   for (const x of fd) void wait(R(0.15, 0.45)).then(() => { if (!x.busy) x.play(x.def.defend === 'shield' ? 'Idle_Shield_Loop' : x.def.defend === 'parry' ? 'Sword_Block' : 'Crouch_Idle_Loop', { fade: 0.2, speed: x.def.defend === 'parry' ? 0.35 : 1, once: x.def.defend === 'parry' }); });
   await wait(0.35);
@@ -523,7 +524,7 @@ async function outcome(s: Stage, A: Squad, D: Squad, f: Fight) {
 // ---------------------------------------------------------------- 3. Tirs et sorts
 export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
   if (def(A).magic) return spell(s, A, D, f);
-  const ghost = !!A.side, fa = s.wake(A), fd = s.wake(D), all = [...fa, ...fd], u = def(A), p = s.rig.portrait, a0 = mean(fa), d0 = mean(fd), dir = at(d0, 0).sub(at(a0, 0)).normalize(), col = u.color ?? '#ffffff';
+  const shot = def(A).shot ?? 'bolt', ghost = shot !== 'bolt', fa = s.wake(A), fd = s.wake(D), all = [...fa, ...fd], u = def(A), p = s.rig.portrait, a0 = mean(fa), d0 = mean(fd), dir = at(d0, 0).sub(at(a0, 0)).normalize(), col = u.color ?? '#ffffff';
   const sa = Math.max(1.6, ...fa.map(x => x.pos.distanceTo(a0))), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
   s.world.clear(a0, a0, sa + 2);
   s.world.clear(d0, d0, sd + 2);
@@ -556,7 +557,7 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
       if (x.def.defend === 'shield') { play('bouclier'); s.fx.sparks(c, d.clone().negate(), 9, '#ffd9a0', 0.4); } else s.fx.puff(at(x.pos, 0).addScaledVector(d, 1), 3);
       return;
     }
-    play(ghost ? 'epee' : 'carreau');
+    play(shot === 'blade' ? 'epee' : 'carreau');
     s.fx.sparks(c, d, 18, col, 0.6);
     if (res === 'dead') die(s, x, d);
     else { voice(x, false); x.play('Hit_Chest', { once: true, fade: 0.05 }); x.knock(d, 0.7); void wait(0.6).then(() => x.guard()); }
@@ -572,17 +573,17 @@ export async function volley(s: Stage, A: Squad, D: Squad, f: Fight) {
       await wait(R(0, 0.55) + Math.floor(i / fa.length) * 0.6);
       by.play(ghost ? 'OverhandThrow' : kneel.has(by) ? 'Kneel_Shoot' : 'Pistol_Shoot', { once: true, fade: 0.05, speed: ghost ? 1.1 : 1 });
       if (!ghost) by.knock(dir, -0.35); // le recul
-      if (ghost) { // une lame spectrale naît dans la main avant de partir
-        void tween(release, () => { s.fx.trail(by.body.bones.handR.getWorldPosition(V()), col, 0.4); });
+      if (ghost) { // une lame spectrale naît dans la main avant de partir ; le javelot, lui, part simplement
+        if (shot === 'blade') void tween(release, () => { s.fx.trail(by.body.bones.handR.getWorldPosition(V()), col, 0.4); });
         await wait(release);
       } else play('arbalete');
       play('file');
-      const o = at(by.pos, 1.5).addScaledVector(dir, 0.9), e = at(x.pos, res === 'parry' ? R(0.5, 1.5) : 1.3), d = at(x.pos, 0).sub(at(by.pos, 0)).normalize(), b = ghost ? wraithBlade(col) : quarrel();
+      const o = at(by.pos, 1.5).addScaledVector(dir, 0.9), e = at(x.pos, res === 'parry' ? R(0.5, 1.5) : 1.3), d = at(x.pos, 0).sub(at(by.pos, 0)).normalize(), b = shot === 'blade' ? wraithBlade(col) : shot === 'spear' ? javelin() : quarrel();
       s.world.scene.add(b);
       const way = e.clone().sub(o).normalize(), axis = V(way.z, 0, -way.x).normalize();
       b.quaternion.setFromUnitVectors(V(0, 1, 0), way);
       let braced = false; const trip = o.distanceTo(e) / speed;
-    await tween(trip, k => { if (!braced && k > 1 - 0.25 / trip) { braced = true; if (res === 'parry' && !x.busy && !x.floored && !x.down) defend(x, by, d); } b.position.lerpVectors(o, e, k); b.position.y += Math.sin(k * Math.PI) * 0.9; if (ghost) { b.quaternion.setFromAxisAngle(axis, k * flight * 16 + i); for (let n = 0; n < 2; n++) s.fx.trail(b.position, col, 0.34); } else if (Math.random() < 0.5) s.fx.trail(b.position, col, 0.12); });
+    await tween(trip, k => { if (!braced && k > 1 - 0.25 / trip) { braced = true; if (res === 'parry' && !x.busy && !x.floored && !x.down) defend(x, by, d); } b.position.lerpVectors(o, e, k); b.position.y += Math.sin(k * Math.PI) * 0.9; if (shot === 'blade') { b.quaternion.setFromAxisAngle(axis, k * flight * 16 + i); for (let n = 0; n < 2; n++) s.fx.trail(b.position, col, 0.34); } else if (shot === 'spear') b.quaternion.setFromUnitVectors(V(0, 1, 0), e.clone().sub(o).add(V(0, Math.cos(k * Math.PI) * 0.9 * Math.PI, 0)).normalize()); else if (Math.random() < 0.5) s.fx.trail(b.position, col, 0.12); });
       s.world.scene.remove(b);
       land(x, res, d);
       await wait(0.3);
@@ -606,6 +607,18 @@ function wraithBlade(col: string) {
     blade.add(edge, guard, grip);
   }
   return blade.clone();
+}
+let spear: THREE.Group | undefined;
+/** Javelot de gobelin : une hampe grossière et une pointe de fer */
+function javelin() {
+  if (!spear) {
+    spear = new THREE.Group();
+    const wood = new THREE.MeshStandardMaterial({ color: '#5a3a1e', roughness: 0.85 }), iron = new THREE.MeshStandardMaterial({ color: '#6f6a66', metalness: 0.9, roughness: 0.5 });
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 4), iron);
+    tip.position.y = 0.95;
+    spear.add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.6, 6), wood), tip);
+  }
+  return spear.clone();
 }
 let bolt: THREE.Group | undefined;
 /** Carreau d'arbalète */
@@ -804,7 +817,7 @@ async function lift(s: Stage, x: Fighter, g: THREE.Vector3, d: THREE.Vector3, de
 /** Les soins : une lumière chaude enveloppe les blessés, et les compagnons tombés se relèvent. D a déjà retrouvé ses forces. */
 /** Le soin, ou l'Invocation (summon) : tous se dressent de terre. */
 export async function healing(s: Stage, A: Squad, D: Squad, m: Mend, summon = false) {
-  const fa = s.wake(A), fd = s.wake(D), by = fa[0], gold = A.side ? '#5dffa0' : '#ffc766', p = s.rig.portrait, d0 = at(mean(fd), 0), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
+  const fa = s.wake(A), fd = s.wake(D), by = fa[0], gold = ARMIES[def(A).army].heal, p = s.rig.portrait, d0 = at(mean(fd), 0), sd = Math.max(1.6, ...fd.map(x => x.pos.distanceTo(d0)));
   const raised = m.raised ? fd.slice(-m.raised) : [], eased = fd.filter(x => !raised.includes(x)).slice(0, m.given - m.raised);
   for (const x of fd) { x.lookAt(by.pos, true); x.idle(0); }
   for (const x of raised) x.play('LayToIdle', { once: true, fade: 0, speed: 0.0001 });
@@ -829,7 +842,7 @@ export async function healing(s: Stage, A: Squad, D: Squad, m: Mend, summon = fa
     play('releve');
     void s.magic.light(at(x.pos, 0), 1.25, 5.5, gold, 2.6);
     void s.magic.wave(at(x.pos, 0), 2.4, gold, 1);
-    for (let n = 0; n < 4; n++) void wait(n * 0.3).then(() => s.fx.motes(at(x.pos, 0.2), 9, n % 2 ? gold : A.side ? '#dcffe9' : '#fff3d0', 0.8));
+    for (let n = 0; n < 4; n++) void wait(n * 0.3).then(() => s.fx.motes(at(x.pos, 0.2), 9, n % 2 ? gold : ARMIES[def(A).army].pale, 0.8));
     if (raised.includes(x)) { await wait(0.35); if (summon) { play('os'); s.fx.puff(x.pos, 10, '#6a5a44'); } x.play('LayToIdle', { once: true, fade: 0, speed: 1.15 }); }
     else { x.play('Idle_Shield_Break' in x.body.clips && x.def.defend === 'shield' ? 'Idle_Shield_Loop' : x.def.idle, { fade: 0.3 }); s.fx.light(at(x.pos, 1.5), gold, 30); }
   }));
@@ -863,6 +876,34 @@ export async function blessing(s: Stage, A: Squad, out: { squad: Squad; m: Mend 
   await wait(1.2 + out.length * 0.35);
   const chips = out.filter(r => r.m.given).map(r => ({ side: A.side, text: `${def(r.squad).name.split(' ').pop()} : ${r.m.raised ? some(r.m.raised, 'relevé') : `+${r.m.given} ♥`}` }));
   await s.result({ title: chips.length ? 'Bénis !' : 'Personne à soigner', chips, help: `La Bénédiction : une fois par partie, chaque allié à moins de 24 cm du Médecin reçoit ${3} dés de soin. Chaque 4 ou plus rend un point de vie ou relève une figurine.` }, 2.4);
+}
+
+/** Le Cri de guerre : le chef lève son arme et hurle, une onde rouge part de lui, et chaque escouade proche s'embrase. */
+export async function warcry(s: Stage, A: Squad, near: Squad[]) {
+  const by = s.wake(A)[0], red = ARMIES[def(A).army].spark, p = s.rig.portrait, o = at(by.pos, 0), far = Math.max(8, ...near.map(r => Math.hypot(r.x - o.x, r.z - o.z)));
+  const dir = V(-Math.sin(A.face), 0, -Math.cos(A.face));
+  s.world.clear(o, o, 4);
+  // de près d'abord : le chef qui hurle
+  shoot(s, [by], [by], o, dir, [0.45, -0.45], p ? 9 : 7, 2.4, 1.9, p ? 44 : 38, { cut: true, speed: 0.4, range: 6 });
+  s.fade(false);
+  by.play('Sword_Regular_A', { once: true, fade: 0.1, speed: 0.7 });
+  play('guerre'); play('tambour', 0.8, 0.2);
+  await wait(0.55);
+  play('clameur');
+  s.fx.light(at(o, 2.2), red, 40);
+  void s.magic.circle(o, 3, red, 3.6);
+  await wait(0.8);
+  // puis la table : l'onde gagne les alliés
+  shoot(s, [], [], o, dir, [Math.PI * 0.85, -Math.PI * 0.85], (p ? 22 : 16) + far * 0.9, p ? 16 : 12, 1, p ? 54 : 46, { cut: true, speed: 0.5, range: 60 });
+  void s.magic.wave(o, far + 6, red, 1.4);
+  for (const [i, r] of near.entries()) void wait(0.35 + i * 0.3).then(() => {
+    const c = V(r.x, 0, r.z), n = Math.max(1.6, Math.sqrt(r.hp.length) * 1.4);
+    play('homme', 0.7);
+    void s.magic.wave(c, n + 2, red, 0.9);
+    for (let k = 0; k < 3; k++) void wait(k * 0.25).then(() => s.fx.motes(at(c, 0.3), 14, k % 2 ? red : '#ffd27a', n));
+  });
+  await wait(1.1 + near.length * 0.3);
+  await s.result({ title: near.length ? 'À l’assaut !' : 'Personne ne l’entend', chips: near.length ? [{ side: A.side, text: `${near.length} ${near.length > 1 ? 'unités enragées' : 'unité enragée'}` }] : [], help: 'Le Cri de guerre : une fois par partie, les alliés à moins de 24 cm du Grand-Croc lancent jusqu’à 3 dés de plus au corps à corps, jusqu’à la fin du tour. Ils doivent encore attaquer pour en profiter.' }, 2.4);
 }
 
 // ---------------------------------------------------------------- 5. La marche

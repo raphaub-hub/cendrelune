@@ -163,6 +163,10 @@ async function build(name, F) {
       if (s < (F.rigidUnder ?? 0.22)) { rigid++; const t = {}; for (const i of g) for (const [k, w] of auto(v.fromArray(p.P, i * 3).clone())) t[k] = (t[k] ?? 0) + w; const best = Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 2), tot = best.reduce((a, b) => a + b[1], 0), w = best[0][1] / tot > 0.7 ? [[best[0][0], 1]] : best.map(([k, x]) => [k, x / tot]); for (const i of g) p.B[i] = w; }
       else for (const i of g) p.B[i] = auto(v.fromArray(p.P, i * 3).clone());
     }
+    // doigts posés sur la cuisse dans le modèle d'origine : on coupe les triangles à cheval entre main et jambe
+    if (F.sever) { const kind = i => { const b = p.B[i].reduce((a, c) => (c[1] > a[1] ? c : a))[0]; return /^(fore|hand)/.test(b) ? 1 : /^(thigh|shin|foot|toe|hips)/.test(b) ? 2 : 0; }, keep = [];
+      for (let t = 0; t < p.idx.length; t += 3) { const k = [0, 1, 2].map(j => kind(p.idx[t + j])); if (!(k.includes(1) && k.includes(2))) keep.push(p.idx[t], p.idx[t + 1], p.idx[t + 2]); }
+      if (keep.length < p.idx.length) console.log(`  ${name} ${p.rigid} : ${(p.idx.length - keep.length) / 3} triangles coupés entre main et jambe`); p.idx = keep; }
     console.log(`  ${name} ${p.rigid} : ${groups.size} morceaux dont ${rigid} rigides`);
   }
   // 6. Application de la nouvelle pose, puis mise à l'échelle

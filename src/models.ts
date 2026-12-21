@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { DEPLOY, type Kind } from './units';
+import type { Kind } from './units';
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), pictures = new THREE.TextureLoader();
 const url = (n: string) => `${import.meta.env.BASE_URL}${n}`;
@@ -23,23 +23,25 @@ export function rimLight(m: THREE.MeshStandardMaterial, strength = 1) {
   m.customProgramCacheKey = () => 'rim';
 }
 
-export async function loadAll(progress: (k: number) => void) {
+/** Charge le décor, les animations et les figurines des armées de la partie (les autres viendront à la demande). */
+export async function loadAll(kinds: Kind[], progress: (k: number) => void) {
   await MeshoptSimplifier.ready;
-  const kinds = [...new Set(DEPLOY.map(d => d[0]))], maps = ['boue', 'paves', 'cendre', 'table'].flatMap(n => [n, n + '_n']);
+  const maps = ['boue', 'paves', 'cendre', 'table'].flatMap(n => [n, n + '_n']);
   const total = kinds.length + maps.length + 2;
   let n = 0;
   const step = <T>(x: T) => { progress(++n / total); return x; };
   const get = (f: string) => loader.loadAsync(url(`models/${f}.glb`)).then(step);
-  const [an, pr, ...cs] = await Promise.all([get('anims'), get('props'), ...kinds.map(get)]);
+  const [, pr] = await Promise.all([get('anims').then(a => { library.push(...a.animations); ready(); }), get('props'), need(kinds, () => step(0))]);
   await Promise.all(maps.map(async k => {
     const t = step(await pictures.loadAsync(url(`sol/${k}.webp`)));
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
     if (!k.endsWith('_n')) t.colorSpace = THREE.SRGBColorSpace;
     ground[k] = t;
   }));
-  library.push(...an.animations);
   for (const c of pr.scene.children.slice()) if (c.name.startsWith('P_')) props[c.name.slice(2)] = c;
-  const seen = new Set<THREE.Material>(), prepare = (o: THREE.Object3D, rim: number) => o.traverse(x => {
+  prepare(pr.scene, 0.35);
+}
+const seen = new Set<THREE.Material>(), prepare = (o: THREE.Object3D, rim: number) => o.traverse(x => {
     const m = x as THREE.Mesh, s = m.material as THREE.MeshStandardMaterial;
     if (!m.isMesh) return;
     m.castShadow = m.receiveShadow = true;
@@ -49,15 +51,21 @@ export async function loadAll(progress: (k: number) => void) {
     if (s.emissiveMap) s.emissiveIntensity = 2.6;
     rimLight(s, rim);
   });
-  prepare(pr.scene, 0.35);
-  cs.forEach((c, i) => {
+const loading: Partial<Record<Kind, Promise<void>>> = {}, anims = new Promise<void>(r => { ready = r; });
+let ready!: () => void;
+/** Les figurines de ces sortes, chargées une seule fois chacune. */
+export function need(kinds: Kind[], step: () => void = () => {}) {
+  return Promise.all(kinds.map(kind => loading[kind] ??= (async () => {
+    const c = await loader.loadAsync(url(`models/${kind}.glb`));
+    step();
+    await anims;
     prepare(c.scene, 1);
     // les déplacements du bassin sont enregistrés pour une hanche à hauteur 1 : on les ramène à la taille de la figurine
     const hip = c.scene.getObjectByName('hips')!.position.y, clips: Record<string, THREE.AnimationClip> = {};
     for (const a of library) { const k = a.clone(); for (const t of k.tracks) if (t.name === 'hips.position') t.values = t.values.map(v => v * hip); clips[a.name] = k; }
     kneeling(clips);
-    chars[kinds[i]] = { scene: c.scene, clips };
-  });
+    chars[kind] = { scene: c.scene, clips };
+  })()));
 }
 
 /** Accroupi pour viser : les jambes figées dans la pose accroupie, le haut du corps qui vise, tire ou recharge. */

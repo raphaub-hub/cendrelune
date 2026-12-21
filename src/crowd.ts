@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ground, rimLight, statue } from './models';
-import { SIDE_COLORS, UNITS, type Kind, type Side } from './units';
+import { ARMIES, UNITS, type Kind, type Side } from './units';
 
 const MAX = 40;
 const rimGeo = new THREE.CylinderGeometry(0.93, 1.02, 0.18, 28), lineGeo = new THREE.TorusGeometry(0.975, 0.035, 6, 36).rotateX(Math.PI / 2);
@@ -35,8 +35,10 @@ export class Crowd {
     const top = new THREE.MeshStandardMaterial({ map: ground.cendre, normalMap: ground.cendre_n, roughness: 1, color: '#b9aea4' }), dark = new THREE.MeshStandardMaterial({ color: '#0d0d10', roughness: 0.38 });
     rimLight(top, 0.3); rimLight(dark, 0.8);
     this.soil = this.make(soil(), top, MAX * 3); this.rim = this.make(rimGeo, dark, MAX * 3);
-    this.lines = SIDE_COLORS.map(c => this.make(lineGeo, new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.55, roughness: 0.5 }), MAX * 2));
+    this.lines = [0, 1].map(() => this.make(lineGeo, new THREE.MeshStandardMaterial({ emissiveIntensity: 0.55, roughness: 0.5 }), MAX * 2));
   }
+  /** Le liseré des socles prend la couleur de l'armée de chaque camp. */
+  colors(c: [string, string]) { this.lines.forEach((m, i) => { const t = m.material as THREE.MeshStandardMaterial; t.color.set(c[i]); t.emissive.set(c[i]); }); }
   private make(g: THREE.BufferGeometry, m: THREE.Material, n: number) {
     const i = new THREE.InstancedMesh(g, m, n);
     i.count = 0; i.castShadow = i.receiveShadow = true; i.frustumCulled = false;
@@ -64,9 +66,9 @@ export class Crowd {
 
 /** Étendard planté derrière l'escouade, pour la reconnaître de loin. */
 export function banner(kind: Kind) {
-  const u = UNITS[kind], g = new THREE.Group(), c = document.createElement('canvas'), hero = kind === 'paladin' || kind === 'stele';
+  const u = UNITS[kind], g = new THREE.Group(), c = document.createElement('canvas'), hero = u.family === 'heros', a = ARMIES[u.army];
   c.width = 128; c.height = 224;
-  const x = c.getContext('2d')!, [base, deep, trim] = u.side ? ['#4a1a8c', '#1d0838', '#4dffa0'] : ['#1c44b4', '#0b1c55', '#e8b64a'];
+  const x = c.getContext('2d')!, [base, deep, trim] = [...a.flag, a.trim];
   const shade = x.createLinearGradient(0, 0, 0, 224); shade.addColorStop(0, base); shade.addColorStop(1, deep);
   x.beginPath(); x.moveTo(4, 0); x.lineTo(124, 0); x.lineTo(124, 180); x.lineTo(94, 206); x.lineTo(64, 178); x.lineTo(34, 220); x.lineTo(4, 184); x.closePath();
   x.fillStyle = shade; x.fill(); x.lineWidth = 9; x.strokeStyle = trim; x.stroke();
@@ -76,7 +78,7 @@ export function banner(kind: Kind) {
   for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) * 3.2 + p.getY(i) * 1.6) * 0.1 * (-p.getY(i) / 2.6 + 0.15));
   geo.computeVertexNormals();
   const cloth = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: 0.22 }));
-  const wood = new THREE.MeshStandardMaterial({ color: '#2a1c12', roughness: 0.7 }), gold = new THREE.MeshStandardMaterial({ color: u.side ? '#a5642c' : '#e2a530', metalness: 1, roughness: 0.35 });
+  const wood = new THREE.MeshStandardMaterial({ color: '#2a1c12', roughness: 0.7 }), gold = new THREE.MeshStandardMaterial({ color: a.metal, metalness: 1, roughness: 0.35 });
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 5, 8).translate(0, 2.5, 0), wood), bar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 8).rotateZ(Math.PI / 2).translate(0, 4.6, 0), gold), tip = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.5, 6).translate(0, 5.2, 0), gold);
   cloth.position.set(0, 4.6, 0.07);
   g.add(cloth, pole, bar, tip);

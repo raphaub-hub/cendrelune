@@ -9,6 +9,7 @@ const drag = async (from, d) => { await touches('touchStart', from); for (let i 
 const view = () => p.evaluate(() => { const r = window.jeu.rig; return { yaw: r.yaw, x: r.focus.x, z: r.focus.z, dist: r.dist }; });
 const log = []; let bytes = 0, shot = 0;
 p.on('pageerror', e => log.push(e.message)); p.on('console', m => { if (m.type() === 'error') log.push(m.text().slice(0, 200)); });
+const last = []; p.on('console', m => { last.push(m.type() + ' ' + m.text().slice(0, 160)); if (last.length > 25) last.shift(); }); p.on('crash', () => console.log('PLANTAGE, derniers messages :\n' + last.join('\n')));
 p.on('response', r => { if (r.status() >= 400) log.push(r.status() + ' ' + r.url()); bytes += +(r.headers()['content-length'] ?? 0); });
 const t0 = Date.now(), ok = (n, v) => console.log(v ? 'OK   ' : 'ÉCHEC', n);
 await p.goto(url + '?mesure'); await p.waitForSelector('#start:not([disabled])', { timeout: 45000 });

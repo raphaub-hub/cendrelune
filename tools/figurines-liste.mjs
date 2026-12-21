@@ -7,7 +7,12 @@ const quick = { hips: /_Hips_/, spine1: /_Spine_/, spine2: /_Spine1_/, chest: /_
   ...sides(s => { const n = s === 'L' ? 'Left' : 'Right'; return { shoulder: new RegExp(n + 'Shoulder'), arm: new RegExp(n + 'Arm'), fore: new RegExp(n + 'ForeArm'), hand: new RegExp(n + 'Hand'), thigh: new RegExp(n + 'UpLeg'), shin: new RegExp(n + 'Leg'), foot: new RegExp(n + 'Foot'), toe: new RegExp(n + 'ToeBase') }; }) };
 const bip = { hips: /Pelvis/, spine1: /Spine_/, spine2: /Spine1/, chest: /Spine2/, neck: /Neck1/, head: /Head1/,
   ...sides(s => ({ shoulder: new RegExp(s + '_Clavicle'), arm: new RegExp(s + '_UpperArm'), fore: new RegExp(s + '_Forearm'), hand: new RegExp(s + '_Hand'), thigh: new RegExp(s + '_Thigh'), shin: new RegExp(s + '_Calf'), foot: new RegExp(s + '_Foot'), toe: new RegExp(s + '_Toe0') })) };
+const mixa = { hips: /:Hips_/, spine1: /:Spine_/, spine2: /:Spine1_/, chest: /:Spine2_/, neck: /:Neck_/, head: /:Head_/,
+  ...sides(s => { const n = s === 'L' ? 'Left' : 'Right'; return { shoulder: new RegExp(n + 'Shoulder'), arm: new RegExp(':' + n + 'Arm_'), fore: new RegExp(n + 'ForeArm'), hand: new RegExp(n + 'Hand_'), thigh: new RegExp(n + 'UpLeg'), shin: new RegExp(':' + n + 'Leg_'), foot: new RegExp(n + 'Foot_'), toe: new RegExp(n + 'ToeBase') }; }) };
 const pts = (c, f) => ({ ...c, ...sides(s => Object.fromEntries(Object.entries(f).map(([k, [x, y, z]]) => [k, [s === 'L' ? x : -x, y, z]]))) });
+/** bras ballants près des cuisses : chaque sommet suit soit le bras, soit la jambe, jamais un mélange des deux (sinon la peau s'étire entre la main et le genou) */
+const apart = (x, w) => { const best = w.reduce((a, b) => (b[1] > a[1] ? b : a)), arm = /^(fore|hand)/.test(best[0]), leg = /^(thigh|shin|foot|toe|hips)/.test(best[0]);
+  for (const e of w) if ((arm && /^(thigh|shin|foot|toe|hips)/.test(e[0])) || (leg && /^(fore|hand)/.test(e[0]))) e[1] *= 1e-6; };
 const dark = (b, s, c = 1.08) => (i) => i.modulate({ brightness: b, saturation: s }).linear(c, 128 * (1 - c) * 0.6);
 
 // --- Peinture : bleu roi, or, blanc et pourpre pour les vivants ; os, violet, bronze et feu vert pour les morts
@@ -54,5 +59,26 @@ export const FIGS = {
     mats: [[/^(Helmet|Material|lambert|initial|Wood|Metal|.*[Ss]hield.*)/, { grade: (i) => i.modulate({ brightness: 0.45, saturation: 0.55 }), size: 512 }]],
     gear: { lame: { file: 'gsword', length: 1.3, grip: 0.12, flip: true }, casque: { file: 'vhelm', axes: [[1, 0, 0], [0, 0, -1], [0, 1, 0]], length: 0.44, grip: 0.5, bone: 'head', hold: 'world', at: [0, 0.19, 0.03] },
       rondache: { file: 'vshield', length: 0.85, grip: 0.5, bone: 'handL', hold: 'shield', at: [-0.05, 0.08, 0.02], turn: [0, 180, 0] } } },
+  // --- La Horde (orcs et gobelins)
+  // modèle voûté, jambe droite devant, poing droit serré sur le couperet : articulations relevées au gabarit (tools/gabarit.mjs)
+  chef: { file: 'orcchef', height: 2.75, rigidUnder: 0.25, up: true, rule: apart, sever: true,
+    map: { hips: [0, 1.12, -0.88], spine1: [0, 1.3, -0.9], spine2: [0, 1.47, -0.88], chest: [0, 1.63, -0.82], neck: [0, 1.82, -0.62], head: [0, 1.9, -0.42],
+      shoulderL: [0.12, 1.8, -0.74], armL: [0.45, 1.85, -0.76], foreL: [0.69, 1.45, -1.05], handL: [0.64, 0.98, -0.8], thighL: [0.17, 1.1, -0.95], shinL: [0.25, 0.6, -0.88], footL: [0.32, 0.18, -1.2], toeL: [0.33, 0.04, -1.0],
+      shoulderR: [-0.12, 1.8, -0.7], armR: [-0.45, 1.85, -0.66], foreR: [-0.7, 1.42, -0.74], handR: [-0.69, 1.08, -0.38], thighR: [-0.17, 1.1, -0.8], shinR: [-0.28, 0.62, -0.62], footR: [-0.33, 0.2, -0.72], toeR: [-0.33, 0.04, -0.4] },
+    gear: { couperet: { from: /varrok/, length: 1.7, grip: 0.17 } } },
+  // voûté aussi, jambe gauche devant, bâton dans la main droite (millimètres)
+  chaman: { file: 'orcchaman', height: 2.6, rigidUnder: 0.2, up: true, rule: apart, sever: true,
+    map: { hips: [0, 560, -430], spine1: [0, 650, -440], spine2: [0, 740, -440], chest: [0, 830, -420], neck: [0, 930, -330], head: [0, 990, -230],
+      shoulderL: [80, 900, -440], armL: [290, 905, -480], foreL: [360, 670, -510], handL: [360, 450, -485], thighL: [110, 540, -430], shinL: [200, 330, -330], footL: [212, 100, -430], toeL: [215, 25, -260],
+      shoulderR: [-80, 900, -420], armR: [-280, 900, -470], foreR: [-360, 760, -330], handR: [-400, 690, -160], thighR: [-110, 540, -440], shinR: [-160, 330, -490], footR: [-196, 100, -560], toeR: [-196, 25, -380] },
+    gear: { baton: { from: /posoh/, length: 3.0, grip: 0.4 } } },
+  guerrier: { file: 'orcbrute', pose: 'bind', height: 2.5, drop: [/pCylinder/], gear: { cimeterre: { from: /^Object_178$/, length: 1.25, grip: 0.12 } }, fingers: /^[LR](thumb|index|middle|ring|pinky)/,
+    map: { hips: /^Hips_/, spine1: /^Waist_/, spine2: /^Mid_/, chest: /^Chest_03$/, neck: /^Neck_04$/, head: /^Head_/,
+      ...sides(s => ({ shoulder: new RegExp(`^${s}clavicle_0\\d+$`), arm: new RegExp(`^${s}shoulder_0\\d+$`), fore: new RegExp(`^${s}elbow_`), hand: new RegExp(`^${s}wrist_`), thigh: new RegExp(`^${s}thigh_`, 'i'), shin: new RegExp(`^${s}knee_`, 'i'), foot: new RegExp(`^${s}ankle_`, 'i'), toe: new RegExp(`^${s}foot_`) })) } },
+  lanceur: { file: 'gobcornu', pose: 'bind', height: 1.75, drop: [/lambert3/], fingers: /finger|Thumb/,
+    map: { hips: /^B_Pelvis_/, spine1: /^B_Spine_1_/, spine2: ['spine1', 'chest', 0.5], chest: /^B_Spine_2_/, neck: /^B_Neck_/, head: /^B_Head_0/,
+      ...sides(s => ({ shoulder: new RegExp(`^B_Clavicle_${s}_`), arm: new RegExp(`^B_Arm_${s}_`), fore: new RegExp(`^B_Forearm_${s}_\\d`), hand: new RegExp(`^B_Hand_${s}_`), thigh: new RegExp(`^B_leg_${s}_1_`), shin: new RegExp(`^B_leg_${s}_2_`), foot: new RegExp(`^B_Foot_${s}_`), toe: new RegExp(`^B_Toe_${s}_0`) })) },
+    gear: { lance: { file: 'spear', length: 1.9, grip: 0.45 } } },
+  brute: { file: 'orcbras', pose: 'bind', height: 2.85, map: mixa, tris: 14000, gear: { masse: { file: 'mace', axes: [[0, -1, 0], [1, 0, 0], [0, 0, 1]], length: 1.75, grip: 0.12 } } },
 };
 for (const [k, p] of Object.entries(PEINTURE)) FIGS[k].peinture = p;

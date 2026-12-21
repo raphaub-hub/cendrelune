@@ -1,6 +1,8 @@
 // Les blasons des deux armées, dessinés en SVG : nets à toutes les tailles et sans rien à télécharger.
 // Vivants : écu d'azur bordé d'or, soleil levant derrière la tour de l'abbaye, épée de veille.
 // Morts : écu pourpre bordé de vert spectral, crâne couronné sur deux faux, croissant de lune.
+// Horde : écu rouge sang bordé de fer clouté, crâne d'orc à défenses sur deux couperets, flammes.
+import type { ArmyId } from './units';
 const SHIELD = 'M50 3C63 11 80 14 96 13V58C96 89 75 106 50 118C25 106 4 89 4 58V13C20 14 37 11 50 3Z';
 const INNER = 'M50 11C61 17 75 20 88 20V58C88 84 71 99 50 109C29 99 12 84 12 58V20C25 20 39 17 50 11Z';
 
@@ -62,12 +64,44 @@ const dead = `
 <path d="M40 77V83M44 77V84M48 77V84M52 77V84M56 77V84M60 77V83" stroke="#4a3d2a" stroke-width="1"/>
 <path d="${INNER}" fill="none" stroke="#c8ffe0" stroke-width=".7" opacity=".4"/>`;
 
+const horde = `
+<defs>
+  <linearGradient id="h-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4381c"/><stop offset=".55" stop-color="#7a1206"/><stop offset="1" stop-color="#2a0602"/></linearGradient>
+  <linearGradient id="h-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9ced6"/><stop offset=".4" stop-color="#6d737d"/><stop offset=".75" stop-color="#3a3e46"/><stop offset="1" stop-color="#9aa1ab"/></linearGradient>
+  <radialGradient id="h-l" cx=".5" cy=".8" r=".6"><stop offset="0" stop-color="#ffd25a" stop-opacity=".9"/><stop offset=".5" stop-color="#ff6a1a" stop-opacity=".55"/><stop offset="1" stop-color="#ff3a0a" stop-opacity="0"/></radialGradient>
+  <linearGradient id="h-o" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eee2c6"/><stop offset=".6" stop-color="#bfa97c"/><stop offset="1" stop-color="#6e5a38"/></linearGradient>
+  <linearGradient id="h-b" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#5d636d"/><stop offset=".5" stop-color="#d9dee6"/><stop offset="1" stop-color="#555b64"/></linearGradient>
+  <clipPath id="h-k"><path d="${INNER}"/></clipPath>
+</defs>
+<path d="${SHIELD}" fill="url(#h-g)" stroke="#16181c" stroke-width="2"/>
+${[[50, 7], [22, 14], [78, 14], [7, 32], [93, 32], [8, 62], [92, 62], [20, 92], [80, 92], [50, 114]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.9" fill="#e6e9ee" stroke="#22252b" stroke-width=".6"/>`).join('')}
+<path d="${INNER}" fill="url(#h-f)" stroke="#1d0503" stroke-width="1.2"/>
+<g clip-path="url(#h-k)">
+  <!-- les flammes -->
+  <path d="M8 118L14 92L20 104L27 80L34 98L41 76L50 96L59 76L66 98L73 80L80 104L86 92L92 118Z" fill="url(#h-l)"/>
+  <!-- deux couperets croisés -->
+  <g stroke="#2a1a10" stroke-width="3.2" stroke-linecap="round"><path d="M24 102L70 30"/><path d="M76 102L30 30"/></g>
+  <path d="M70 30L86 22L92 40L76 44Z" fill="url(#h-b)" stroke="#1d2026" stroke-width=".9"/>
+  <path d="M30 30L14 22L8 40L24 44Z" fill="url(#h-b)" stroke="#1d2026" stroke-width=".9"/>
+  <path d="M86 22L92 40M14 22L8 40" stroke="#ff8a5a" stroke-width=".7" opacity=".7"/>
+</g>
+<!-- le crâne d'orc : front bas, mâchoire lourde, deux défenses -->
+<path d="M50 36C66 36 73 46 72 57C71 63 68 66 67 69C70 72 71 78 68 84C62 90 38 90 32 84C29 78 30 72 33 69C32 66 29 63 28 57C27 46 34 36 50 36Z" fill="url(#h-o)" stroke="#2a2216" stroke-width="1.2"/>
+<path d="M35 55Q42 50 47 56Q45 63 39 62Q35 60 35 55Z" fill="#170806"/><path d="M65 55Q58 50 53 56Q55 63 61 62Q65 60 65 55Z" fill="#170806"/>
+<circle cx="41" cy="57.5" r="2.1" fill="#ff5a1a"/><circle cx="59" cy="57.5" r="2.1" fill="#ff5a1a"/>
+<path d="M47 64L50 70L53 64Z" fill="#1a110a"/>
+<path d="M38 76V82M43 77V84M48 77V84M52 77V84M57 77V84M62 76V82" stroke="#4a3d2a" stroke-width="1"/>
+<path d="M36 76Q31 70 33 60Q37 68 40 75Z" fill="#fbf4e2" stroke="#3a3020" stroke-width=".8"/>
+<path d="M64 76Q69 70 67 60Q63 68 60 75Z" fill="#fbf4e2" stroke="#3a3020" stroke-width=".8"/>
+<path d="M36 40Q50 33 64 40" fill="none" stroke="#4a3d2a" stroke-width="1.4"/>
+<path d="${INNER}" fill="none" stroke="#ffb08a" stroke-width=".7" opacity=".35"/>`;
+
 const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 121">${body}</svg>`;
-export const CRESTS = [svg(living), svg(dead)];
-export const crestUrl = (side: number) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(CRESTS[side])}`;
+export const CRESTS: Record<ArmyId, string> = { vivants: svg(living), morts: svg(dead), horde: svg(horde) };
+export const crestUrl = (army: ArmyId) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(CRESTS[army])}`;
 /** Le blason en élément d'image, prêt à placer dans la page. */
-export function crestImg(side: number, cls = 'crest') {
+export function crestImg(army: ArmyId, cls = 'crest') {
   const i = new Image();
-  i.src = crestUrl(side); i.alt = side ? 'Les Morts' : 'Les Vivants'; i.className = cls; i.draggable = false;
+  i.src = crestUrl(army); i.alt = army; i.className = cls; i.draggable = false;
   return i;
 }

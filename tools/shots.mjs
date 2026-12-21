@@ -1,5 +1,6 @@
 // Captures de contrôle, réunies en une planche : node tools/shots.mjs <sortie.png> <portrait|paysage> <scène>
-// scènes : table | marche | combat:<attaquant>-<cible>[:dés[:riposte]]  (ex. combat:1-6:6656412345:5512)
+// scènes : table | marche | invocation | benediction | cri | combat:<attaquant>-<cible>[:dés[:riposte]]  (ex. combat:1-6:6656412345:5512)
+// ARMEES=vivants,horde choisit les armées (camp du bas, camp du haut).
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
 const [,, out, shape = 'portrait', scene = 'table'] = process.argv, every = +(process.env.PAS ?? 0.5), cols = +(process.env.COLS ?? 7), full = process.env.SEUL?.split(',').map(Number);
@@ -9,6 +10,7 @@ const size = shape === 'portrait' ? { width: 390, height: 844 } : { width: 844, 
 const p = await b.newPage({ viewport: size, deviceScaleFactor: +(process.env.DPR ?? 1), isMobile: true, hasTouch: true }), bad = [], im = [];
 p.on('console', m => { if (m.type() === 'log') console.log('  ', m.text()); if (['error', 'warning'].includes(m.type())) bad.push(m.text().slice(0, 700)); });
 p.on('pageerror', e => bad.push('PAGE ' + e.message + (e.stack ?? '').slice(0, 300)));
+if (process.env.ARMEES) await p.addInitScript(a => localStorage.setItem('cendrelune-armees', JSON.stringify(a.split(','))), process.env.ARMEES);
 const t0 = Date.now();
 await p.goto(`http://localhost:${port}/?test`);
 await p.waitForFunction(() => window.jeu, null, { timeout: 45000 }).catch(() => bad.push('jeu non démarré'));
@@ -27,8 +29,9 @@ if (await p.evaluate(() => !!window.jeu)) {
     await p.evaluate(() => { const j = window.jeu; j.select(1); }); await step(1.5); await snap('0');
     await p.evaluate(() => { window.jeu.propose(1, -8, 12); }); await step(0.6); await snap('proposé');
     await p.evaluate(() => { void window.jeu.moveTo(1); }); for (let i = 0; i < 9; i++) { await step(0.35); await snap('m' + i); }
-  } else if (scene === 'invocation' || scene === 'benediction') {
-    const id = scene === 'invocation' ? 9 : 4;
+  } else if (scene === 'invocation' || scene === 'benediction' || scene === 'cri') {
+    const id = await p.evaluate(k => window.jeu.game.squads.find(s => s.kind === k).id, { invocation: 'culte', benediction: 'peste', cri: 'chef' }[scene]);
+    if (scene === 'cri') await p.evaluate(id => { const j = window.jeu, c = j.game.squads[id], z = c.side ? -1 : 1; j.set(id, { x: 0, z: 14 * z }); for (const o of j.game.squads) if (o.side === c.side && o.id !== id && !o.size === false && ['guerrier', 'brute'].includes(o.kind)) j.set(o.id, { x: o.kind === 'brute' ? 9 : -9, z: 15 * z }); }, id);
     await p.evaluate(id => { const j = window.jeu; if (j.game.side !== j.game.squads[id].side) j.next(); if (id === 4) { j.set(1, { hp: Array(6).fill(1) }); j.set(2, { hp: [2, 1, 2] }); j.set(4, { x: -2, z: 36 }); } j.select(id); }, id); await step(2); await snap('choix');
     await p.evaluate(id => { void window.jeu.power(id); }, id);
     for (let i = 0; i < 60; i++) { await step(every); await p.waitForTimeout(30); if (i * every >= +(process.env.DE ?? 0)) await snap((i * every).toFixed(1)); if (await p.evaluate(() => window.jeu.state) !== 'film') break; }

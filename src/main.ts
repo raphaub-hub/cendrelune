@@ -1,19 +1,19 @@
 import * as THREE from 'three';
-import { loadAll, uploadTextures } from './models';
+import { loadAll, need, uploadTextures } from './models';
 import { World } from './world';
 import { Fighter } from './fighter';
 import { banner as makeBanner, Crowd, type Figure } from './crowd';
-import { DEPLOY, FAMILIES, SIDES, SIDE_COLORS, type Kind } from './units';
-import { ahead, alive, applyFight, applyMend, bless, canPower, POWERS, summon, canHold, leader, covered, def, diceOf, edge, endTurn, fight, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
+import { ARMIES, ARMY_IDS, FAMILIES, UNITS, type ArmyId, type Kind } from './units';
+import { ahead, alive, applyFight, applyMend, armyName, bless, canPower, DEFAULT_ARMIES, POWERS, roar, summon, canHold, leader, covered, def, diceOf, edge, endTurn, fight, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
 import { Rig } from './camera';
 import { Post } from './post';
 import { Fx } from './fx';
 import { Dice } from './dice';
-import { blessing, healing, march, melee, mendDice, throwDice, volley, type Result, type Stage } from './combat';
+import { blessing, healing, march, melee, warcry, mendDice, throwDice, volley, type Result, type Stage } from './combat';
 import { Magic } from './magic';
 import { clock, updateClock, wait } from './clock';
 import credits from './credits.json';
-import { crestImg } from './crest';
+import { crestImg, crestUrl } from './crest';
 import { Link, type Msg } from './online';
 import { background, loadSounds, play, setMuted, sound, startAudio } from './sound';
 
@@ -60,7 +60,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = '
 const banner = (t: string, sub?: string, side?: number) => {
   const b = $('#banner');
   if (!t) { b.classList.remove('on'); return; }
-  b.replaceChildren(...(side === undefined ? [] : [crestImg(side, 'big')]), el('div', 'title', t), ...(sub ? [el('div', 'sub', sub)] : []));
+  b.replaceChildren(...(side === undefined ? [] : [crestImg(game.armies[side as 0 | 1], 'big')]), el('div', 'title', t), ...(sub ? [el('div', 'sub', sub)] : []));
   b.classList.remove('result');
   b.classList.add('on');
 };
@@ -69,7 +69,7 @@ let reading = false, next_ = false;
 async function result(r: Result, seconds: number) {
   const b = $('#banner'), help = el('p', 'help', r.help), ask = el('button', 'ask', '?'), parts: HTMLElement[] = [el('div', 'title', r.title)];
   if (r.sub) parts.push(el('div', 'sub', r.sub));
-  if (r.chips?.length) { const c = el('div', 'chips'); c.append(...r.chips.map(x => { const e = el('span', 'chip side' + x.side); e.append(el('b', '', x.text), crestImg(x.side)); return e; })); parts.push(c); }
+  if (r.chips?.length) { const c = el('div', 'chips'); c.append(...r.chips.map(x => { const e = el('span', 'chip side' + x.side); e.append(el('b', '', x.text), crestImg(game.armies[x.side])); return e; })); parts.push(c); }
   help.hidden = true;
   ask.setAttribute('aria-label', 'Comment ça marche ?');
   ask.setAttribute('aria-expanded', 'false');
@@ -256,16 +256,16 @@ function markGround() {
   for (const a of [...aims, ...ghosts]) a.visible = false;
   reach.visible = false;
   const h = holder(game);
-  if (state === 'play' && game.over === undefined) setDisc(shrine, 0, 0, SHRINE.r, h === null ? '#cdbd98' : SIDE_COLORS[h], h === null ? 0.05 : 0.2); else shrine.visible = false;
+  if (state === 'play' && game.over === undefined) setDisc(shrine, 0, 0, SHRINE.r, h === null ? '#cdbd98' : tint(h), h === null ? 0.05 : 0.2); else shrine.visible = false;
   if (!chosen || state !== 'play') return;
   const c = chosen;
-  if (!c.moved && !c.acted) setDisc(reach, c.x, c.z, def(c).move + ahead(c.hp.length) + 0.6, SIDE_COLORS[c.side], 0.11);
+  if (!c.moved && !c.acted) setDisc(reach, c.x, c.z, def(c).move + ahead(c.hp.length) + 0.6, tint(c.side), 0.11);
   let n = 0;
   const ring = (t: Squad, col: string) => { aims[n] ??= disc(); setDisc(aims[n++], t.x, t.z, radius(t.hp.length) + 0.7, col, 0.3); };
   for (const t of targets(game, at(c))) ring(t, t === eyed ? '#ffd9a0' : '#ff3a1c');
   if (!plan) for (const t of mendable(game, c)) ring(t, t === patient ? '#eaffd0' : '#35ff7a');
   // la place future : le pion de tête en grand, les autres en discret
-  if (plan) { const f = at(c), l = leader(c.hp.length); c.hp.forEach((_, i) => { const p = place(f, i); setDisc(ghosts[i], p.x, p.z, i === l ? 1.75 : 0.95, i === l ? '#ffe9b0' : SIDE_COLORS[c.side], i === l ? 0.28 : 0.5); }); }
+  if (plan) { const f = at(c), l = leader(c.hp.length); c.hp.forEach((_, i) => { const p = place(f, i); setDisc(ghosts[i], p.x, p.z, i === l ? 1.75 : 0.95, i === l ? '#ffe9b0' : tint(c.side), i === l ? 0.28 : 0.5); }); }
 }
 function select(s: Squad, move = true) {
   release();
@@ -443,7 +443,7 @@ function stand(s: Squad) {
   hold(s);
   play('bouclier'); play('bouclier', 0.8, 0.18); play('chute', 0.7, 0.3);
   const c = new THREE.Vector3(s.x, 0, s.z);
-  void magic.wave(c, radius(s.hp.length) + 3, SIDE_COLORS[s.side], 0.9);
+  void magic.wave(c, radius(s.hp.length) + 3, tint(s.side), 0.9);
   for (const f of awake.get(s.id)?.f ?? []) { f.play(def(s).defend === 'shield' ? 'Idle_Shield_Loop' : 'Sword_Block', { once: true, fade: 0.12 }); fx.puff(f.pos, 2); }
   showCard(s); markGround(); syncMarks(); advise(s);
   if (allSpent()) rest('Position tenue');
@@ -465,6 +465,17 @@ async function power(s: Squad, forced?: number[][]) {
     fade(true); await wait(0.26);
     endFilm([s, r], r.x, r.z, view);
     rest(`${def(r).name} surgissent de terre`);
+    done(mine, true);
+  } else if (s.kind === 'chef') {
+    const near = roar(game, s), mine = tell(s, { t: 'power', id: s.id });
+    state = 'film'; hint(''); release();
+    for (const q of ['#top', '#card', '#end', '#marks']) $(q).hidden = true;
+    bars(true);
+    fade(true); await wait(0.25);
+    await warcry(stage, s, near);
+    fade(true); await wait(0.26);
+    endFilm([s], s.x, s.z, view);
+    rest(near.length ? 'Les alliés enragés frappent plus fort ce tour : à l’attaque !' : 'Le Cri de guerre est lancé');
     done(mine, true);
   } else {
     const out = bless(game, s, Math.random, forced), mine = tell(s, { t: 'power', id: s.id, dice: out.map(o => o.m.dice) });
@@ -503,14 +514,17 @@ function endFilm(who: Squad[], x: number, z: number, view: { dist: number; yaw: 
 }
 function syncTurn() {
   $('#turn').textContent = `Tour ${Math.min(game.turn, TURNS)} / ${TURNS}`;
-  $('#score').replaceChildren(crestImg(0, 'mini'), ` ${points(game, 0)} – ${points(game, 1)} `, crestImg(1, 'mini'));
+  $('#score').replaceChildren(crestImg(game.armies[0], 'mini'), ` ${points(game, 0)} – ${points(game, 1)} `, crestImg(game.armies[1], 'mini'));
+  const st = document.body.style, mine = ARMIES[game.armies[game.side]];
+  st.setProperty('--army', mine.color); st.setProperty('--armyDeep', mine.deep); st.setProperty('--edge', mine.mark[2]);
+  game.armies.forEach((a, i) => ARMIES[a].mark.forEach((c, k) => st.setProperty(`--m${i}${'abe'[k]}`, c)));
   $('#end').textContent = game.over === undefined ? 'Fin du tour' : 'Nouvelle partie';
   document.body.dataset.side = String(game.side);
   document.body.classList.toggle('wait', waiting());
 }
 async function announce() {
   play('tambour');
-  banner(SIDES[game.side], net ? `${game.side === net.side ? 'à toi de jouer' : 'l’adversaire joue'} · tour ${game.turn} sur ${TURNS}` : `tour ${game.turn} sur ${TURNS}`, game.side);
+  banner(armyName(game, game.side), net ? `${game.side === net.side ? 'à toi de jouer' : 'l’adversaire joue'} · tour ${game.turn} sur ${TURNS}` : `tour ${game.turn} sur ${TURNS}`, game.side);
   await wait(1.5);
   banner('');
 }
@@ -519,7 +533,7 @@ async function finish() {
   wholeTable();
   play('victoire');
   syncTurn();
-  banner(w === 2 ? 'Égalité' : w ? 'Les morts l’emportent' : 'Les vivants ont tenu', `${points(game, 0)} points contre ${points(game, 1)}`, w === 2 ? undefined : w);
+  banner(w === 2 ? 'Égalité' : ARMIES[game.armies[w]].win, `${points(game, 0)} points contre ${points(game, 1)}`, w === 2 ? undefined : w);
   await wait(4);
   banner('');
 }
@@ -530,7 +544,7 @@ function next(local = true) {
   if (game.over !== undefined) {
     // à distance, c'est celui qui a créé la partie qui la remet en place
     if (net?.side === 1) { if (local) { net.send({ t: 'new' }); hint('Nouvelle partie demandée…'); } return; }
-    begin();
+    begin(undefined, game.armies);
     if (net) net.send({ t: 'sync', fresh: true, game: snapshot() });
     return;
   }
@@ -541,15 +555,19 @@ function next(local = true) {
   if (game.over !== undefined) { void finish(); return; }
   rig.home = homeYaw();
   wholeTable();
-  if (scored) { hint(`${SIDES[was]} tiennent la place de l’Ange : +${SHRINE.points}`); play('cor', 0.7); }
+  if (scored) { hint(`${armyName(game, was)} ${/^Les /.test(armyName(game, was)) ? 'tiennent' : 'tient'} la place de l’Ange : +${SHRINE.points}`); play('cor', 0.7); }
   save();
   void announce();
 }
 /** l'armée qui commence ; elle change à chaque partie, car commencer est un avantage */
 let starter: 0 | 1 = 0;
-function begin(first?: 0 | 1) {
+/** les armées choisies sur l'accueil, gardées d'une visite à l'autre */
+let pick: [ArmyId, ArmyId] = (() => { try { const v = JSON.parse(localStorage.getItem('cendrelune-armees') ?? 'null'); return Array.isArray(v) && v.every(a => ARMY_IDS.includes(a)) && v[0] !== v[1] ? v as [ArmyId, ArmyId] : [...DEFAULT_ARMIES]; } catch { return [...DEFAULT_ARMIES]; } })();
+const tint = (side: 0 | 1) => ARMIES[game.armies[side]].color;
+function begin(first?: 0 | 1, armies = pick) {
   for (const s of game?.squads ?? []) sleep(s);
-  game = newGame(world.walls, first ?? starter);
+  game = newGame(world.walls, first ?? starter, armies);
+  crowd.colors([tint(0), tint(1)]);
   if (first === undefined) starter = (1 - starter) as 0 | 1;
   for (const f of flags) scene.remove(f);
   flags.length = 0;
@@ -575,13 +593,14 @@ function done(mine: boolean, keep = false) {
   if (net && mine) net.send({ t: 'sync', fresh: false, game: snapshot() });
   if (net && !mine) { release(); if (!keep) hint('L’adversaire joue…'); markGround(); syncMarks(); }
 }
-const snapshot = () => ({ turn: game.turn, side: game.side, first: game.first, held: game.held, used: game.used, over: game.over ?? null, squads: game.squads.map(s => ({ x: s.x, z: s.z, face: s.face, hp: s.hp, size: s.size, moved: s.moved, acted: s.acted, hold: !!s.hold, spots: s.spots ?? null })) });
+const snapshot = () => ({ turn: game.turn, side: game.side, first: game.first, held: game.held, used: game.used, armies: game.armies, rage: game.rage ?? null, over: game.over ?? null, squads: game.squads.map(s => ({ x: s.x, z: s.z, face: s.face, hp: s.hp, size: s.size, moved: s.moved, acted: s.acted, hold: !!s.hold, spots: s.spots ?? null })) });
 type Snap = ReturnType<typeof snapshot>;
-function adopt(p: Snap, fresh: boolean) {
+async function adopt(p: Snap, fresh: boolean) {
+  await equip(p.armies ?? DEFAULT_ARMIES);
   const intro = state === 'intro';
-  if (fresh) { begin(p.first); if (intro) state = 'intro'; }
+  if (fresh) { begin(p.first, p.armies ?? DEFAULT_ARMIES); if (intro) state = 'intro'; }
   release();
-  Object.assign(game, { turn: p.turn, side: p.side, first: p.first, held: p.held, used: p.used ?? [false, false], over: p.over ?? undefined });
+  Object.assign(game, { turn: p.turn, side: p.side, first: p.first, held: p.held, used: p.used ?? [false, false], rage: p.rage ?? undefined, over: p.over ?? undefined });
   p.squads.forEach((q, i) => Object.assign(game.squads[i], { ...q, spots: q.spots ?? undefined }));
   for (const s of game.squads) sleep(s);
   rig.home = homeYaw();
@@ -607,7 +626,7 @@ async function pump() {
       else if (m.t === 'hold') { stand(q[m.id]); release(); hint('L’adversaire tient la position'); }
       else if (m.t === 'end') next(false);
       else if (m.t === 'new') { if (net?.side === 0 && game.over !== undefined) next(false); }
-      else if (m.t === 'sync') adopt(m.game as Snap, m.fresh);
+      else if (m.t === 'sync') await adopt(m.game as Snap, m.fresh);
       else if (m.t === 'full') net = null;
     } catch (e) { console.error(e); }
   }
@@ -625,7 +644,7 @@ function connect(l: Link) {
   };
 }
 /** l'hôte a déjà envoyé la partie une première fois */
-let started = false;
+let started = false, arriving = false;
 
 // --- Toucher : un doigt fait tourner la table, deux doigts la déplacent et zooment, un appui choisit
 const fingers = new Map<number, { x: number; y: number }>();
@@ -752,6 +771,15 @@ function loop(now: number) {
 
 // --- Démarrage
 const breathe = () => new Promise(f => setTimeout(f));
+const kindsOf = (a: ArmyId[]) => (Object.keys(UNITS) as Kind[]).filter(k => a.includes(UNITS[k].army)), dressed = new Set<Kind>();
+/** Les figurines de ces armées : chargées puis préparées en statues, une fois pour toutes. */
+async function equip(a: ArmyId[], progress: (k: number) => void = () => {}, upload = true) {
+  const kinds = kindsOf(a).filter(k => !dressed.has(k));
+  if (!kinds.length) return;
+  await need(kinds);
+  for (const [i, k] of kinds.entries()) { crowd.prepare(k); dressed.add(k); progress((i + 1) / kinds.length); await breathe(); }
+  if (upload) await uploadTextures(renderer, scene, () => {});
+}
 // --- Sauvegarde : la partie est gardée sur le téléphone après chaque action, pour la reprendre si la page se ferme
 const SAVE = 'cendrelune-partie', store = () => (query.has('local') ? sessionStorage : localStorage); // ?local : deux onglets = deux téléphones
 interface Saved { at: number; mode: 'local' | 'host' | 'guest'; code?: string; secret?: string; starter: 0 | 1; game: Snap }
@@ -784,6 +812,26 @@ function sit() {
   void announce();
   save();
 }
+/** Accueil : les deux armées. Un appui sur un blason passe à l'armée suivante (jamais la même des deux côtés). */
+function chooser() {
+  const show = () => document.querySelectorAll<HTMLButtonElement>('#armies .army').forEach((b, i) => { b.querySelector('img')!.src = crestUrl(pick[i]); b.querySelector('span')!.textContent = ARMIES[pick[i]].name; });
+  document.querySelectorAll<HTMLButtonElement>('#armies .army').forEach((b, i) => b.onclick = () => {
+    let k = ARMY_IDS.indexOf(pick[i]);
+    do k = (k + 1) % ARMY_IDS.length; while (ARMY_IDS[k] === pick[1 - i]);
+    pick[i] = ARMY_IDS[k];
+    play('choix'); show();
+    try { localStorage.setItem('cendrelune-armees', JSON.stringify(pick)); } catch { /* tant pis */ }
+    if (state === 'intro' && !net) {
+      const st = $<HTMLButtonElement>('#start'), was = st.textContent, chosen = [...pick] as [ArmyId, ArmyId];
+      st.disabled = true; st.textContent = 'Préparation…';
+      void equip(chosen).then(() => {
+        st.disabled = false; st.textContent = was;
+        if (state === 'intro' && !net && pick.join() === chosen.join()) { begin(game.first, chosen); state = 'intro'; refresh(); wholeTable(); }
+      });
+    }
+  });
+  show();
+}
 /** Accueil, partie à distance : créer (on reçoit un code) ou rejoindre (on tape le code). */
 function lobby() {
   const say = (t: string) => { $('#duoSay').textContent = t; };
@@ -794,7 +842,7 @@ function lobby() {
     try {
       const l = local ? Link.local(0, local) : await Link.host();
       $('#code').textContent = l.code; $('#codeBox').hidden = false; $('#joinBox').hidden = true;
-      say('Donne ce code à ton adversaire. Tu joues les Vivants.');
+      say(`Donne ce code à ton adversaire. Tu joues ${ARMIES[pick[0]].name}, lui ${ARMIES[pick[1]].name}.`);
       connect(l);
       const was = l.onStatus;
       l.onStatus = ok => { if (ok && state === 'intro') { begin(); sit(); } was(ok); };
@@ -806,11 +854,11 @@ function lobby() {
     try {
       const l = local ? Link.local(1, local) : await Link.join(code, secret);
       connect(l);
-      say('Connecté ! Tu joues les Morts. La partie arrive…');
+      say('Connecté ! La partie arrive…');
       const was = l.onMsg;
       l.onMsg = m => {
         if (m.t === 'full') { net = null; say('Cette partie a déjà deux joueurs'); $<HTMLButtonElement>('#join').disabled = false; return; }
-        if (m.t === 'sync' && state === 'intro') { adopt(m.game as Snap, true); sit(); return; }
+        if (m.t === 'sync' && state === 'intro' && !arriving) { arriving = true; void adopt(m.game as Snap, true).then(() => { arriving = false; sit(); }); return; }
         was(m);
       };
     } catch (e) { say(e instanceof Error && e.message.length < 60 ? e.message : 'Connexion impossible : vérifie le code'); $<HTMLButtonElement>('#join').disabled = false; }
@@ -828,7 +876,7 @@ function lobby() {
   r.textContent = `Reprendre la partie · tour ${Math.min(v.game.turn, TURNS)}`;
   r.onclick = async () => {
     play('choix'); startAudio(); starter = v.starter;
-    if (v.mode === 'local') { adopt(v.game, true); sit(); return; }
+    if (v.mode === 'local') { await adopt(v.game, true); sit(); return; }
     $('#lobby').hidden = false; $('#joinBox').hidden = true; $('#duo').hidden = $('#start').hidden = r.hidden = true;
     if (v.mode === 'guest') { say(`Retour dans la partie ${v.code}…`); await join(v.code!, v.secret); return; }
     say(`Reprise de la partie ${v.code}… l’adversaire la retrouvera tout seul`);
@@ -836,7 +884,7 @@ function lobby() {
       const l = local ? Link.local(0, local) : await Link.host({ code: v.code!, guest: v.secret });
       $('#code').textContent = l.code; $('#codeBox').hidden = false;
       connect(l); started = true;
-      adopt(v.game, true); sit();
+      await adopt(v.game, true); sit();
     } catch { say('Impossible de reprendre : vérifie la connexion internet'); }
   };
 }
@@ -845,7 +893,7 @@ async function boot() {
   resize();
   const T0 = performance.now(), lap = (n: string) => { if (test) console.log(n, Math.round(performance.now() - T0)); };
   void loadSounds();
-  await loadAll(k => say(k * 0.7)); lap('fichiers');
+  await loadAll(kindsOf(pick), k => say(k * 0.7)); lap('fichiers');
   world = new World(scene, renderer);
   lap('monde');
   fx = new Fx(scene);
@@ -855,8 +903,7 @@ async function boot() {
   shrine = disc();
   ghosts = Array.from({ length: 12 }, disc);
   magic = new Magic(scene);
-  const kinds = [...new Set(DEPLOY.map(d => d[0]))];
-  for (const [i, k] of kinds.entries()) { crowd.prepare(k); say(0.7 + 0.15 * i / kinds.length); await breathe(); }
+  await equip(pick, k => say(0.7 + 0.15 * k), false);
   lap('statues');
   begin();
   state = 'intro';
@@ -890,7 +937,7 @@ async function boot() {
   world.focusShadow(hero.x, hero.z + 4, 20);
   refresh();
   start.textContent = 'Jouer sur ce téléphone';
-  lobby();
+  lobby(); chooser();
   start.disabled = false;
   start.onclick = sit;
   $('#duo').hidden = false;

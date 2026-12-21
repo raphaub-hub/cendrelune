@@ -2,7 +2,7 @@
 // node tools/absurde.mjs [parties] — figurines dans un mur ou l'une dans l'autre, hors de la table, vies impossibles,
 // déplacement trop long, attaquant qui n'est pas au contact après une mêlée, partie qui ne finit pas…
 import { createServer } from 'vite';
-const N = +(process.argv[2] ?? 150), v = await createServer({ server: { middlewareMode: true }, logLevel: 'error', appType: 'custom' }), r = await v.ssrLoadModule('/src/rules.ts');
+const N = +(process.argv[2] ?? 150), v = await createServer({ server: { middlewareMode: true }, logLevel: 'error', appType: 'custom' }), r = await v.ssrLoadModule('/src/rules.ts'), u = await v.ssrLoadModule('/src/units.ts');
 // mêmes obstacles approchés que tools/equilibre.mjs
 const walls = [{ x: 0, z: 0, r: 1.9 }]; for (const k of [1, -1]) { for (let i = 0; i < 7; i++) { const t = (i / 3 - 1) * 8.6; walls.push({ x: k * (-24 + Math.cos(0.5) * t), z: k * (6 - Math.sin(0.5) * t), r: 1.7 }); } for (const [x, z, q] of [[20, 11, 2.4], [25, 13, 1.2], [15, -14, 0.6], [18.4, -13, 0.6], [21.4, -13.6, 0.6], [24.4, -13.2, 0.6], [18, -17.4, 0.6], [21.2, -17.8, 0.6], [-13.2, 1.4, 1.4], [14, -18.6, 1.5]]) walls.push({ x: k * x, z: k * z, r: q }); }
 const seen = new Map(), note = (what, where) => { const n = seen.get(what) ?? { n: 0, where }; n.n++; seen.set(what, n); };
@@ -29,9 +29,12 @@ function check(g, where) {
 const rnd = (a, b) => a + Math.random() * (b - a);
 let actions = 0, games = 0, longest = 0;
 for (let n = 0; n < N; n++) {
-  const g = r.newGame(walls, n % 2); check(g, 'début de partie'); let turns = 0;
+  // deux armées différentes au hasard, pour essayer tous les affrontements
+  const ids = [...u.ARMY_IDS].sort(() => Math.random() - 0.5), g = r.newGame(walls, n % 2, [ids[0], ids[1]]); check(g, 'début de partie'); let turns = 0;
+  if (g.squads.some(s => u.UNITS[s.kind].army !== g.armies[s.side])) note('une escouade dans la mauvaise armée', 'début de partie');
   while (g.over === undefined) {
     if (++turns > 2 * r.TURNS + 1) { note('la partie ne finit pas', 'fin'); break; }
+    if (g.rage?.length && g.squads.some(o => g.rage.includes(o.id) && o.side !== g.side)) note('la rage dure au tour adverse', 'Cri de guerre');
     for (const s of g.squads.filter(s => s.side === g.side)) {
       if (!r.alive(s) || g.over !== undefined) continue;
       // un déplacement au hasard dans le cercle, comme au doigt
@@ -45,6 +48,7 @@ for (let n = 0; n < N; n++) {
       }
       if (r.canPower(g, s) && Math.random() < 0.3) {
         if (s.kind === 'culte') { const q = r.summon(g, s); if (q && (q.hp.length !== r.SUMMONED || q.size !== r.SUMMONED)) note('compagnie invoquée incomplète', 'Invocation'); }
+        else if (s.kind === 'chef') { const near = r.roar(g, s); if (near.some(o => o.side !== s.side)) note('le Cri de guerre enrage un ennemi', 'Cri de guerre'); }
         else r.bless(g, s);
         if (r.canPower(g, s)) note('grand pouvoir utilisable deux fois', 'pouvoir');
         actions++; check(g, 'après un grand pouvoir'); continue;
