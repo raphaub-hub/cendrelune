@@ -27,6 +27,11 @@ if (await p.evaluate(() => !!window.jeu)) {
     await p.evaluate(() => { const j = window.jeu; j.select(1); }); await step(1.5); await snap('0');
     await p.evaluate(() => { window.jeu.propose(1, -8, 12); }); await step(0.6); await snap('proposé');
     await p.evaluate(() => { void window.jeu.moveTo(1); }); for (let i = 0; i < 9; i++) { await step(0.35); await snap('m' + i); }
+  } else if (scene === 'invocation' || scene === 'benediction') {
+    const id = scene === 'invocation' ? 9 : 4;
+    await p.evaluate(id => { const j = window.jeu; if (j.game.side !== j.game.squads[id].side) j.next(); if (id === 4) { j.set(1, { hp: Array(6).fill(1) }); j.set(2, { hp: [2, 1, 2] }); j.set(4, { x: -2, z: 36 }); } j.select(id); }, id); await step(2); await snap('choix');
+    await p.evaluate(id => { void window.jeu.power(id); }, id);
+    for (let i = 0; i < 60; i++) { await step(every); await p.waitForTimeout(30); if (i * every >= +(process.env.DE ?? 0)) await snap((i * every).toFixed(1)); if (await p.evaluate(() => window.jeu.state) !== 'film') break; }
   } else if (scene === 'soin') {
     await p.evaluate(() => { const j = window.jeu; j.set(4, { x: 0, z: 22 }); j.set(0, { x: 20, z: 20 }); j.set(1, { x: -2, z: 8, hp: Array(6).fill(1) }); j.select(4); }); await step(1.6); await snap('choix');
     await p.evaluate(() => { void window.jeu.care(4, 1, [6, 5, 4, 2, 4, 1]); });

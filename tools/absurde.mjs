@@ -43,6 +43,12 @@ for (let n = 0; n < N; n++) {
           Object.assign(s, to, { moved: true }); actions++; check(g, 'après un déplacement');
         }
       }
+      if (r.canPower(g, s) && Math.random() < 0.3) {
+        if (s.kind === 'culte') { const q = r.summon(g, s); if (q && (q.hp.length !== r.SUMMONED || q.size !== r.SUMMONED)) note('compagnie invoquée incomplète', 'Invocation'); }
+        else r.bless(g, s);
+        if (r.canPower(g, s)) note('grand pouvoir utilisable deux fois', 'pouvoir');
+        actions++; check(g, 'après un grand pouvoir'); continue;
+      }
       const foes = r.targets(g, s), sick = r.mendable(g, s), pick = Math.random();
       if (sick.length && pick < 0.5) { const t = sick[0]; r.applyMend(g, s, t, r.mend(s, t).left); actions++; check(g, 'après un soin'); }
       else if (foes.length && pick < 0.85) {

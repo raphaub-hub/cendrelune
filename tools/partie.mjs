@@ -41,6 +41,16 @@ await p.tap('#end'); await p.waitForTimeout(700); ok('place de l’Ange : ' + (a
 await p.evaluate(() => { const j = window.jeu; for (const i of [1, 6]) if (j.game.squads[i].hp.length < 4) j.set(i, { hp: [1, 1, 1, 1] }); j.wholeTable(); }); await p.waitForTimeout(900); // les deux camps ont pu être anéantis
 await mark(6); await p.waitForTimeout(1500); const t1 = Date.now(), v = await squad(1), w = await squad(6);
 if (v.hp.length && w.hp.length) { await p.evaluate(() => { window.jeu.attack(6, 1); }); await p.waitForTimeout(1000); await p.tap('#skip'); await calm(); ok(`scène passée en ${((Date.now() - t1 - 1000) / 1000).toFixed(1)} s`, Date.now() - t1 < 5000); await photo(); }
-await p.evaluate(() => { for (let i = 0; i < 9; i++) window.jeu.next(); }); await p.waitForTimeout(1500); ok('la partie se termine au tour 5', (await p.evaluate(() => window.jeu.game.over)) !== undefined); await photo();
+{ // la page se ferme par erreur : retour arrière bloqué, confirmation avant de quitter, puis reprise
+  const same = () => p.evaluate(() => JSON.stringify(window.jeu.game.squads.map(s => [s.x.toFixed(2), s.z.toFixed(2), s.hp.join(), !!s.acted])) + window.jeu.game.turn + window.jeu.game.side);
+  await p.evaluate(() => window.jeu.next()); await p.waitForTimeout(2500); await calm();
+  await p.goBack().catch(() => {}); await p.waitForTimeout(500); ok('le geste retour ne quitte pas la partie : ' + await p.textContent('#hint'), (await state()) === 'play' && /gardée/.test(await p.textContent('#hint')));
+  const before = await same(); let asked = false; p.once('dialog', d => { asked = d.type() === 'beforeunload'; void d.accept(); });
+  await p.reload(); await p.waitForSelector('#start:not([disabled])', { timeout: 45000 }); ok('le navigateur demande avant de quitter', asked);
+  ok('bouton « ' + await p.textContent('#resume') + ' »', await p.isVisible('#resume'));
+  await p.tap('#resume'); await p.waitForTimeout(2600); ok('partie reprise à l’identique', (await state()) === 'play' && (await same()) === before);
+  await p.evaluate(() => { window.f = []; let l = performance.now(); const k = t => { window.f.push(t - l); l = t; requestAnimationFrame(k); }; requestAnimationFrame(k); });
+}
+await p.evaluate(() => { for (let i = 0; i < 12 && window.jeu.game.over === undefined; i++) window.jeu.next(); }); await p.waitForTimeout(1500); ok('la partie se termine au tour 5', (await p.evaluate(() => window.jeu.game.over)) !== undefined); await photo();
 await p.tap('#end'); await p.waitForTimeout(800); ok('nouvelle partie', (await p.evaluate(() => window.jeu.game.turn)) === 1); await fps('fin');
 console.log('erreurs :', log.length ? [...new Set(log)].join(' | ') : 'aucune'); await b.close(); await server?.close(); process.exit(0);

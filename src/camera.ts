@@ -40,14 +40,14 @@ export class Rig {
   }
   zoomOn(x: number, z: number, dist = 9, yaw = this.yaw) {
     this.mode = 'table'; this.zoomed = true; this.focus.set(x, 1, z); this.yaw = yaw; this.pitch = 0.34;
-    this.dist = this.portrait ? dist * 1.15 : dist; this.range = this.dist * 0.36; this.speed = 3.6;
+    this.dist = this.portrait ? dist * 1.15 : dist; this.range = Math.max(7, this.dist * 0.36); this.speed = 3.6;
   }
   orbit(dx: number, dy: number) {
     this.yaw -= dx * 0.005;
     this.pitch = THREE.MathUtils.clamp(this.pitch + dy * 0.004, 0.14, 1.25);
     this.speed = 14;
   }
-  pinch(k: number) { this.dist = THREE.MathUtils.clamp(this.dist / k, 6, this.fit() * 1.1); this.range = this.dist * 0.4; this.speed = 14; }
+  pinch(k: number) { this.dist = THREE.MathUtils.clamp(this.dist / k, 6, this.fit() * 1.1); this.range = Math.max(7, this.dist * 0.4); this.speed = 14; }
   pan(dx: number, dy: number) {
     const s = (2 * this.dist * Math.tan(THREE.MathUtils.degToRad(this.tableFov / 2))) / innerHeight, c = Math.cos(this.yaw), n = Math.sin(this.yaw);
     this.focus.x = THREE.MathUtils.clamp(this.focus.x - (dx * c + dy * n) * s, -BOARD.w / 2, BOARD.w / 2);

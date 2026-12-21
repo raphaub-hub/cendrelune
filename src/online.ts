@@ -10,6 +10,7 @@ export type Msg =
   | { t: 'attack'; a: number; b: number; dice: number[]; back: number[] }
   | { t: 'care'; a: number; b: number; dice: number[] }
   | { t: 'hold'; id: number }
+  | { t: 'power'; id: number; dice?: number[][] }
   | { t: 'end' }
   | { t: 'new' }
   /** la partie a déjà ses deux joueurs */
@@ -33,6 +34,8 @@ export class Link {
   /** jeton de l'invité : seul le même téléphone peut reprendre la place après une coupure */
   private token = Math.random().toString(36).slice(2);
   private guest?: string;
+  /** ce qu'il faut garder pour reprendre la partie : le jeton de l'invité, des deux côtés */
+  get secret() { return this.side ? this.token : this.guest; }
   constructor(readonly side: Side, readonly code: string) {}
   send(m: Msg) { if (this.ok) this.pipe?.send(m); }
   close() { this.stopped = true; this.ok = false; clearTimeout(this.timer); this.pipe?.close(); this.peer?.destroy(); }
@@ -45,7 +48,8 @@ export class Link {
       this.status(false);
       if (this.side === 1) this.later(2500);
     };
-    c.on('open', () => { if (this.pipe && this.pipe !== c) this.pipe.close(); this.pipe = c; this.status(true); });
+    // un invité qui revient alors que l'ancienne connexion semble encore ouverte : on lui renvoie quand même la partie
+    c.on('open', () => { if (this.pipe && this.pipe !== c) this.pipe.close(); this.pipe = c; if (this.ok) this.onStatus(true); else this.status(true); });
     c.on('data', d => { if (this.pipe !== c) return; if ((d as Msg).t === 'full') this.close(); this.onMsg(d as Msg); });
     c.on('close', lost);
     c.on('error', lost);
@@ -67,11 +71,12 @@ export class Link {
   }
 
   /** Crée une partie : on reçoit un code à donner à l'adversaire. Celui qui crée joue les Vivants. */
-  static host(): Promise<Link> {
+  static host(again?: { code: string; guest?: string }, tries = 0): Promise<Link> {
     return new Promise((done, fail) => {
-      const code = newCode(), link = new Link(0, code), peer = new Peer(address(code));
+      const code = again?.code ?? newCode(), link = new Link(0, code), peer = new Peer(address(code));
       let open = false;
       link.peer = peer;
+      link.guest = again?.guest;
       peer.on('open', () => { open = true; done(link); });
       peer.on('connection', c => {
         const token = (c.metadata as { token?: string } | undefined)?.token;
@@ -81,16 +86,18 @@ export class Link {
       });
       peer.on('disconnected', () => { if (!link.stopped) setTimeout(() => { if (!link.stopped && peer.disconnected) peer.reconnect(); }, 1500); });
       peer.on('error', e => {
-        if (!open && e.type === 'unavailable-id') { peer.destroy(); Link.host().then(done, fail); }
+        // code déjà pris : un autre code, ou, pour reprendre une partie, on attend que le serveur libère l'ancien
+        if (!open && e.type === 'unavailable-id') { peer.destroy(); if (!again) Link.host().then(done, fail); else if (tries < 24) setTimeout(() => Link.host(again, tries + 1).then(done, fail), 2500); else fail(e); }
         else if (!open) fail(e);
       });
     });
   }
 
   /** Rejoint la partie dont on a reçu le code. L'invité joue les Morts. */
-  static join(code: string): Promise<Link> {
+  static join(code: string, token?: string): Promise<Link> {
     return new Promise((done, fail) => {
       const link = new Link(1, code), peer = new Peer();
+      if (token) link.token = token;
       let settled = false;
       const end = (e?: unknown) => { if (settled) return; settled = true; if (e) { link.close(); fail(e); } else done(link); };
       link.peer = peer;
@@ -106,12 +113,14 @@ export class Link {
     const link = new Link(side, code), bc = new BroadcastChannel('cendrelune-' + code);
     link.pipe = { send: m => bc.postMessage({ from: side, m }), close: () => bc.close() };
     bc.onmessage = e => {
-      const { from, m, hello } = e.data as { from: Side; m?: Msg; hello?: boolean };
+      const { from, m, hello } = e.data as { from: Side; m?: Msg; hello?: 'hi' | 'back' };
       if (from === side) return;
-      if (hello !== undefined) { if (!link.ok) { link.status(true); bc.postMessage({ from: side, hello: true }); } return; }
+      // un onglet qui (re)vient dit bonjour : comme une reconnexion par internet, l'hôte renvoie alors la partie
+      if (hello === 'hi') { if (link.ok) link.onStatus(true); else link.status(true); bc.postMessage({ from: side, hello: 'back' }); return; }
+      if (hello === 'back') { if (!link.ok) link.status(true); return; }
       if (m) link.onMsg(m);
     };
-    bc.postMessage({ from: side, hello: true });
+    bc.postMessage({ from: side, hello: 'hi' });
     return link;
   }
 }

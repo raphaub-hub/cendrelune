@@ -50,4 +50,6 @@ export const SIDE_COLORS = ['#3f74ff', '#9a45ff'];
 export const DEPLOY: [Kind, number, number, number][] = [
   ['paladin', 1, 1, 20], ['soldat', 10, -11, 27], ['cuirasse', 5, 12, 27], ['masque', 8, -24, 33], ['peste', 1, 0, 37],
   ['stele', 1, -1, -20], ['squelette', 11, 12, -26], ['chevalier', 5, -11, -27], ['seigneur', 5, 24, -31], ['culte', 1, 0, -37],
+  // la compagnie que Frère Silence peut invoquer : vide tant qu'elle n'a pas surgi
+  ['squelette', 0, 0, -40],
 ];

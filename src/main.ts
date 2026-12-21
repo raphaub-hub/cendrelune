@@ -4,12 +4,12 @@ import { World } from './world';
 import { Fighter } from './fighter';
 import { banner as makeBanner, Crowd, type Figure } from './crowd';
 import { DEPLOY, FAMILIES, SIDES, SIDE_COLORS, type Kind } from './units';
-import { ahead, alive, applyFight, applyMend, canHold, leader, covered, def, diceOf, edge, endTurn, fight, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
+import { ahead, alive, applyFight, applyMend, bless, canPower, POWERS, summon, canHold, leader, covered, def, diceOf, edge, endTurn, fight, gap, hold, holder, isRanged, led, mend, mendable, newGame, odds, place, points, radius, reachOf, settle, SHRINE, targets, TURNS, type Game, type Squad } from './rules';
 import { Rig } from './camera';
 import { Post } from './post';
 import { Fx } from './fx';
 import { Dice } from './dice';
-import { healing, march, melee, mendDice, throwDice, volley, type Result, type Stage } from './combat';
+import { blessing, healing, march, melee, mendDice, throwDice, volley, type Result, type Stage } from './combat';
 import { Magic } from './magic';
 import { clock, updateClock, wait } from './clock';
 import credits from './credits.json';
@@ -219,10 +219,13 @@ function showCard(s: Squad, foe = false) {
   $('#card .count').textContent = s.size === 1 ? `♥ ${s.hp[0]}` : `${s.hp.length} / ${s.size}`;
   const f = FAMILIES[u.family], foeOf = Object.values(FAMILIES).find(x => FAMILIES[x.beats] === f)!;
   $('#card .role').replaceChildren(el('span', '', `${f.name} · ${u.role}`), el('span', 'beats', `▲ ${FAMILIES[f.beats].name}`), el('span', 'fears', `▼ ${foeOf.name}`));
-  $('#card .about').textContent = `${f.skill} : ${f.text} ▲ Fort contre ${FAMILIES[f.beats].many}. ▼ Craint ${foeOf.many}.${u.family === 'heros' || u.family === 'lourd' ? '' : ' Près d’une ruine ou d’une tombe, l’unité est à couvert des tirs et des sorts.'}`;
+  const pw = POWERS[s.kind];
+  $('#card .about').textContent = `${pw ? `${pw.name} : ${pw.text}${game.used[s.side] ? ' (déjà utilisé)' : ''} ` : ''}${f.skill} : ${f.text} ▲ Fort contre ${FAMILIES[f.beats].many}. ▼ Craint ${foeOf.many}.${u.family === 'heros' || u.family === 'lourd' ? '' : ' Près d’une ruine ou d’une tombe, l’unité est à couvert des tirs et des sorts.'}`;
   about(false);
   $('#hold').hidden = foe || !canHold(s);
   $('#strike').hidden = true;
+  $('#power').hidden = foe || !canPower(game, s);
+  $('#power').textContent = pw?.verb ?? '';
   $('#card dl').replaceChildren(...stats.map(([k, v]) => { const d = document.createElement('div'); d.append(el('dt', '', k), el('dd', '', v)); return d; }));
   $('#card').classList.toggle('foe', foe);
   $('#card').hidden = false;
@@ -231,7 +234,7 @@ function about(on: boolean) { $('#card .about').hidden = !on; $('#why').textCont
 /** Ce que la place de l'unité lui apporte, en quelques mots. */
 const perks = (s: Squad) => `${covered(s) ? ' · à couvert' : ''}${led(game, s) ? ' · menée par un héros' : ''}`;
 /** Une unité n'a plus rien d'utile à faire ce tour. */
-const spent = (s: Squad) => !alive(s) || s.acted || (s.moved && !targets(game, s).length && !mendable(game, s).length && !canHold(s));
+const spent = (s: Squad) => !alive(s) || s.acted || (s.moved && !targets(game, s).length && !mendable(game, s).length && !canHold(s) && !canPower(game, s));
 const allSpent = () => game.squads.filter(s => s.side === game.side).every(spent);
 /** Message du bas ; s'il ne reste rien à jouer, on le dit. */
 function rest(text = '') {
@@ -243,6 +246,7 @@ function advise(s: Squad) {
   if (s.hold) return hint('Position tenue jusqu’à ton prochain tour');
   if (s.acted) return rest('Cette unité a fini son tour');
   const t = targets(game, s).length, c = mendable(game, s).length;
+  if (canPower(game, s) && !t && !c) return hint(`${POWERS[s.kind]!.verb} : son grand pouvoir, une fois par partie`);
   if (c) return hint(t ? 'Touche un allié en vert pour le soigner, ou un ennemi en rouge' : 'Touche un allié en vert pour le soigner');
   if (t) return hint(s.moved ? canHold(s) ? 'Touche un ennemi en rouge, ou tiens la position' : 'Touche un ennemi en rouge pour l’attaquer' : 'Touche le sol pour avancer, ou un ennemi en rouge');
   if (s.moved) return canHold(s) ? hint('Personne à portée : tu peux tenir la position') : rest('Personne à portée');
@@ -283,7 +287,7 @@ function release() {
   plan = patient = eyed = null;
   if (chosen) sleep(chosen);
   chosen = null;
-  $('#card').hidden = $('#strike').hidden = true;
+  $('#card').hidden = $('#strike').hidden = $('#power').hidden = true;
   if (reach) markGround();
 }
 /** Un appui sur le décor : on lâche l'unité choisie, la caméra reste où elle est. */
@@ -310,7 +314,7 @@ function wholeTable() {
 /** Une escouade a été touchée, sur la table ou par sa pastille. */
 function touch(s: Squad) {
   if (state !== 'play' || game.over !== undefined) return;
-  if (waiting()) { play('choix'); showCard(s, s.side !== net!.side); $('#hold').hidden = $('#strike').hidden = true; return; }
+  if (waiting()) { play('choix'); showCard(s, s.side !== net!.side); $('#hold').hidden = $('#strike').hidden = $('#power').hidden = true; return; }
   if (chosen && s !== chosen && !plan && mendable(game, chosen).includes(s)) {
     if (patient === s) { void care(chosen, s); return; }
     patient = s;
@@ -330,7 +334,7 @@ function touch(s: Squad) {
     play('choix');
     eyed = s;
     showCard(s, true);
-    $('#strike').hidden = !can; $('#hold').hidden = true;
+    $('#strike').hidden = !can; $('#hold').hidden = $('#power').hidden = true;
     const o = can ? odds(game, chosen, s) : null;
     hint(o ? `Touche encore pour attaquer · ${o.n} dés, ${o.need} ou plus${['  ▼', '', '  ▲'][edge(chosen, s) + 1]}` : plan && targets(game, at(chosen)).includes(s) ? 'Valide d’abord le déplacement' : chosen.acted ? 'Ton unité a déjà attaqué' : `Trop loin : ${cm(Math.max(0, gap(chosen, s)))} pour une portée de ${cm(reachOf(chosen))}`);
     markGround();
@@ -445,6 +449,38 @@ function stand(s: Squad) {
   if (allSpent()) rest('Position tenue');
   done(mine);
 }
+/** Le grand pouvoir de l'armée : l'Invocation des Morts, la Bénédiction des Vivants. */
+async function power(s: Squad, forced?: number[][]) {
+  if (state !== 'play' || !canPower(game, s)) return;
+  const view = { dist: rig.dist, yaw: rig.yaw, pitch: rig.pitch };
+  if (s.kind === 'culte') {
+    const r = summon(game, s);
+    if (!r) { hint('Pas assez de place devant lui pour les faire surgir'); return; }
+    const mine = tell(s, { t: 'power', id: s.id });
+    state = 'film'; hint(''); release();
+    for (const q of ['#top', '#card', '#end', '#marks']) $(q).hidden = true;
+    bars(true);
+    fade(true); await wait(0.25);
+    await healing(stage, s, r, { dice: [], need: 4, hits: r.hp.length, raised: r.hp.length, given: r.hp.length }, true);
+    fade(true); await wait(0.26);
+    endFilm([s, r], r.x, r.z, view);
+    rest(`${def(r).name} surgissent de terre`);
+    done(mine, true);
+  } else {
+    const out = bless(game, s, Math.random, forced), mine = tell(s, { t: 'power', id: s.id, dice: out.map(o => o.m.dice) });
+    state = 'film'; hint(''); release();
+    for (const q of ['#top', '#card', '#end', '#marks']) $(q).hidden = true;
+    bars(true);
+    fade(true); await wait(0.25);
+    refresh();
+    await blessing(stage, s, out);
+    fade(true); await wait(0.26);
+    endFilm([s], s.x, s.z, view);
+    const n = out.reduce((k, o) => k + o.m.raised, 0);
+    rest(n ? `${n} ${n > 1 ? 'figurines relevées' : 'figurine relevée'} par la Bénédiction` : 'La Bénédiction est donnée');
+    done(mine, true);
+  }
+}
 /** Retour à la table après une scène. */
 function endFilm(who: Squad[], x: number, z: number, view: { dist: number; yaw: number; pitch: number }) {
   for (const s of who) sleep(s);
@@ -506,6 +542,7 @@ function next(local = true) {
   rig.home = homeYaw();
   wholeTable();
   if (scored) { hint(`${SIDES[was]} tiennent la place de l’Ange : +${SHRINE.points}`); play('cor', 0.7); }
+  save();
   void announce();
 }
 /** l'armée qui commence ; elle change à chaque partie, car commencer est un avantage */
@@ -534,20 +571,23 @@ function tell(s: Squad, m: Msg) {
 }
 /** Après une action jouée ici, l'autre téléphone reçoit l'état exact, pour que rien ne diverge. */
 function done(mine: boolean, keep = false) {
+  save();
   if (net && mine) net.send({ t: 'sync', fresh: false, game: snapshot() });
   if (net && !mine) { release(); if (!keep) hint('L’adversaire joue…'); markGround(); syncMarks(); }
 }
-const snapshot = () => ({ turn: game.turn, side: game.side, first: game.first, held: game.held, over: game.over ?? null, squads: game.squads.map(s => ({ x: s.x, z: s.z, face: s.face, hp: s.hp, moved: s.moved, acted: s.acted, hold: !!s.hold, spots: s.spots ?? null })) });
+const snapshot = () => ({ turn: game.turn, side: game.side, first: game.first, held: game.held, used: game.used, over: game.over ?? null, squads: game.squads.map(s => ({ x: s.x, z: s.z, face: s.face, hp: s.hp, size: s.size, moved: s.moved, acted: s.acted, hold: !!s.hold, spots: s.spots ?? null })) });
 type Snap = ReturnType<typeof snapshot>;
 function adopt(p: Snap, fresh: boolean) {
-  if (fresh) begin(p.first);
+  const intro = state === 'intro';
+  if (fresh) { begin(p.first); if (intro) state = 'intro'; }
   release();
-  Object.assign(game, { turn: p.turn, side: p.side, first: p.first, held: p.held, over: p.over ?? undefined });
+  Object.assign(game, { turn: p.turn, side: p.side, first: p.first, held: p.held, used: p.used ?? [false, false], over: p.over ?? undefined });
   p.squads.forEach((q, i) => Object.assign(game.squads[i], { ...q, spots: q.spots ?? undefined }));
   for (const s of game.squads) sleep(s);
   rig.home = homeYaw();
   syncTurn(); refresh(); markGround(); syncMarks();
-  if (fresh) { wholeTable(); void announce(); }
+  if (fresh && !intro) { wholeTable(); void announce(); }
+  save();
 }
 const inbox: Msg[] = [];
 let pumping = false;
@@ -563,6 +603,7 @@ async function pump() {
       if (m.t === 'move') { plan = { x: m.x, z: m.z, face: m.face, spots: m.spots ?? [], tap: { x: m.x, z: m.z } }; await moveTo(q[m.id]); }
       else if (m.t === 'attack') await attack(q[m.a], q[m.b], { dice: m.dice, back: m.back });
       else if (m.t === 'care') await care(q[m.a], q[m.b], m.dice);
+      else if (m.t === 'power') await power(q[m.id], m.dice);
       else if (m.t === 'hold') { stand(q[m.id]); release(); hint('L’adversaire tient la position'); }
       else if (m.t === 'end') next(false);
       else if (m.t === 'new') { if (net?.side === 0 && game.over !== undefined) next(false); }
@@ -639,6 +680,7 @@ canvas.addEventListener('wheel', e => { e.preventDefault(); if (state === 'play'
 $('#back').onclick = () => { if (state !== 'play') return; play('choix'); wholeTable(); };
 $('#end').onclick = () => next(true);
 $('#hold').onclick = () => { if (chosen) stand(chosen); };
+$('#power').onclick = () => { if (chosen) void power(chosen); };
 $('#strike').onclick = () => { if (chosen && eyed && state === 'play') void attack(chosen, eyed); };
 $('#why').onclick = () => { play('choix'); about(!!$('#card .about').hidden); };
 $('#skip').onclick = () => { clock.turbo = true; fade(true); };
@@ -686,12 +728,16 @@ function draw() {
   post.render(scene, rig.cam, rig.focusDistance, rig.range, clock.time, hitFlash);
 }
 /** Baisse la finesse de l'image si le téléphone peine, pour rester fluide. */
-let slow = 0, seen = 0;
+// Plancher assez haut pour que l'image reste nette, et la finesse remonte quand le téléphone respire à nouveau
+// (avant, elle pouvait descendre à 0,8 et y rester jusqu'à la fin : tout devenait flou).
+const best = quality, floor = Math.min(best, 1.25);
+let slow = 0, seen = 0, fast = 0;
 function adapt(ms: number) {
   if (++seen < 40 || ms > 200) return;
-  slow += ms > 27 ? 1 : -0.6;
-  slow = Math.max(0, slow);
-  if (slow > 45 && quality > 0.8) { quality = Math.max(0.8, quality * 0.82); slow = 0; seen = 0; resize(); }
+  slow = Math.max(0, slow + (ms > 27 ? 1 : -0.6));
+  fast = ms < 19 ? fast + 1 : 0;
+  if (slow > 45 && quality > floor) { quality = Math.max(floor, quality * 0.85); slow = fast = seen = 0; resize(); }
+  else if (fast > 300 && quality < best) { quality = Math.min(best, quality / 0.85); slow = fast = seen = 0; resize(); }
 }
 let last = 0;
 function loop(now: number) {
@@ -706,8 +752,29 @@ function loop(now: number) {
 
 // --- Démarrage
 const breathe = () => new Promise(f => setTimeout(f));
+// --- Sauvegarde : la partie est gardée sur le téléphone après chaque action, pour la reprendre si la page se ferme
+const SAVE = 'cendrelune-partie', store = () => (query.has('local') ? sessionStorage : localStorage); // ?local : deux onglets = deux téléphones
+interface Saved { at: number; mode: 'local' | 'host' | 'guest'; code?: string; secret?: string; starter: 0 | 1; game: Snap }
+function save() {
+  if (state === 'intro' || !game) return;
+  try { store().setItem(SAVE, JSON.stringify({ at: Date.now(), mode: net ? (net.side ? 'guest' : 'host') : 'local', code: net?.code, secret: net?.secret, starter, game: snapshot() } satisfies Saved)); } catch { /* stockage plein ou interdit : tant pis */ }
+}
+function saved(): Saved | null {
+  try { const v = JSON.parse(store().getItem(SAVE) ?? 'null') as Saved | null; return v?.game && v.game.over === null && Date.now() - v.at < 3 * 864e5 ? v : null; } catch { return null; }
+}
+addEventListener('pagehide', save);
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+// fermer ou recharger la page par erreur : le navigateur demande confirmation
+addEventListener('beforeunload', e => { if (state !== 'intro' && game?.over === undefined) { save(); e.preventDefault(); e.returnValue = ''; } });
+// le geste « retour » ne quitte pas la partie
+const trap = () => history.pushState({ table: true }, '');
+addEventListener('popstate', () => { if (state === 'intro') return; trap(); hint('La partie est gardée. Pour quitter, ferme l’onglet.'); });
 /** On quitte l'accueil pour la table. */
+let seated = false;
 function sit() {
+  if (seated) return;
+  seated = true;
+  trap();
   startAudio(); background('vent', 0.5, 3);
   $('#intro').classList.add('gone');
   for (const q of ['#top', '#end', '#marks']) $(q).hidden = false;
@@ -715,6 +782,7 @@ function sit() {
   rig.home = homeYaw();
   wholeTable(); syncTurn();
   void announce();
+  save();
 }
 /** Accueil, partie à distance : créer (on reçoit un code) ou rejoindre (on tape le code). */
 function lobby() {
@@ -733,12 +801,10 @@ function lobby() {
       if (l.ok) l.onStatus(true);
     } catch { say('Impossible de créer la partie : vérifie la connexion internet'); $<HTMLButtonElement>('#host').disabled = false; }
   };
-  $('#join').onclick = async () => {
-    const code = $<HTMLInputElement>('#joinCode').value.replace(/\D/g, '');
-    if (code.length !== 4) { say('Le code a 4 chiffres'); return; }
+  const join = async (code: string, secret?: string) => {
     $<HTMLButtonElement>('#join').disabled = true; say('Connexion…');
     try {
-      const l = local ? Link.local(1, local) : await Link.join(code);
+      const l = local ? Link.local(1, local) : await Link.join(code, secret);
       connect(l);
       say('Connecté ! Tu joues les Morts. La partie arrive…');
       const was = l.onMsg;
@@ -748,6 +814,30 @@ function lobby() {
         was(m);
       };
     } catch (e) { say(e instanceof Error && e.message.length < 60 ? e.message : 'Connexion impossible : vérifie le code'); $<HTMLButtonElement>('#join').disabled = false; }
+  };
+  $('#join').onclick = () => {
+    const code = $<HTMLInputElement>('#joinCode').value.replace(/\D/g, '');
+    if (code.length !== 4) { say('Le code a 4 chiffres'); return; }
+    void join(code);
+  };
+  // reprendre la partie gardée sur ce téléphone
+  const v = saved();
+  if (!v) return;
+  const r = $<HTMLButtonElement>('#resume');
+  r.hidden = false;
+  r.textContent = `Reprendre la partie · tour ${Math.min(v.game.turn, TURNS)}`;
+  r.onclick = async () => {
+    play('choix'); startAudio(); starter = v.starter;
+    if (v.mode === 'local') { adopt(v.game, true); sit(); return; }
+    $('#lobby').hidden = false; $('#joinBox').hidden = true; $('#duo').hidden = $('#start').hidden = r.hidden = true;
+    if (v.mode === 'guest') { say(`Retour dans la partie ${v.code}…`); await join(v.code!, v.secret); return; }
+    say(`Reprise de la partie ${v.code}… l’adversaire la retrouvera tout seul`);
+    try {
+      const l = local ? Link.local(0, local) : await Link.host({ code: v.code!, guest: v.secret });
+      $('#code').textContent = l.code; $('#codeBox').hidden = false;
+      connect(l); started = true;
+      adopt(v.game, true); sit();
+    } catch { say('Impossible de reprendre : vérifie la connexion internet'); }
   };
 }
 async function boot() {
@@ -807,7 +897,7 @@ async function boot() {
   start.parentElement!.classList.add('ready');
   const hooks = {
     select: (i: number) => select(game.squads[i]), propose: (i: number, x: number, z: number) => propose(game.squads[i], x, z), moveTo: (i: number) => moveTo(game.squads[i]), care: (i: number, j: number, forced?: number[]) => care(game.squads[i], game.squads[j], forced), get plan() { return plan; }, attack: (i: number, j: number, forced?: { dice?: number[]; back?: number[] }) => attack(game.squads[i], game.squads[j], forced),
-    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rouse: (i: number) => rouse(game.squads[i], false), rig, scene, renderer, clock, odds, isRanged, strike: () => $('#strike').click(), drop, get net() { return net ? { side: net.side, ok: net.ok, code: net.code } : null; }, get inbox() { return inbox.length + (pumping ? 1 : 0); }, lead: () => (chosen && plan ? place(at(chosen), leader(chosen.hp.length)) : null), get chosen() { return chosen?.id ?? null; }, hold: (i: number) => { select(game.squads[i]); stand(game.squads[i]); }, get game() { return game; }, get state() { return state; },
+    set: (i: number, p: Partial<Squad>) => { Object.assign(game.squads[i], p); refresh(); }, wholeTable, begin, next, rouse: (i: number) => rouse(game.squads[i], false), rig, scene, renderer, clock, odds, isRanged, strike: () => $('#strike').click(), drop, get net() { return net ? { side: net.side, ok: net.ok, code: net.code } : null; }, get inbox() { return inbox.length + (pumping ? 1 : 0); }, lead: () => (chosen && plan ? place(at(chosen), leader(chosen.hp.length)) : null), get chosen() { return chosen?.id ?? null; }, power: (i: number) => power(game.squads[i]), hold: (i: number) => { select(game.squads[i]); stand(game.squads[i]); }, get game() { return game; }, get state() { return state; },
     mesure: () => ({ qualite: quality, etat: state, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, perdu: lost }),
   };
   if (test) {

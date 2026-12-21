@@ -15,7 +15,7 @@ const open = async name => {
 };
 const A = await open('hôte'), B = await open('invité');
 const J = (p, f, a) => p.evaluate(f, a);
-const game = p => J(p, () => { const g = window.jeu.game; return JSON.stringify({ t: g.turn, s: g.side, o: g.over ?? null, h: g.held, q: g.squads.map(s => [s.x.toFixed(3), s.z.toFixed(3), s.hp.join('.'), s.moved, s.acted, !!s.hold]) }); });
+const game = p => J(p, () => { const g = window.jeu.game; return JSON.stringify({ t: g.turn, s: g.side, o: g.over ?? null, h: g.held, q: g.squads.map(s => [s.x.toFixed(3), s.z.toFixed(3), s.hp.join('.'), s.moved, s.acted, !!s.hold]), u: g.used }); });
 /** attend que les deux pages aient fini leurs scènes et vidé ce qu'elles ont reçu ; les scènes passent en accéléré */
 const settle = async (ms = 40000) => {
   const t = Date.now();
@@ -77,6 +77,23 @@ ok('les boutons changent de téléphone', await J(me, () => document.body.classL
 await same('même partie après la fin du tour');
 // l'autre joue à son tour : tenir ou finir son tour
 await you.tap('#end'); ok('retour de la main', await settle()); await same('même partie au tour suivant');
+// le grand pouvoir de l'armée qui joue passe d'un téléphone à l'autre
+{ const turn = await J(A, () => window.jeu.game.side), [P, Q] = turn === side ? [me, you] : [you, me], id = turn ? 9 : 4;
+  if (!turn) for (const p of [A, B]) await J(p, () => { const j = window.jeu, g = j.game.squads[2]; j.set(2, { hp: [2, 1, 2] }); j.set(4, { x: g.x + 4, z: g.z + 7, spots: undefined }); });
+  await J(P, i => { void window.jeu.power(i); }, id);
+  ok(`${turn ? 'Invocation' : 'Bénédiction'} jouée des deux côtés`, await settle()); await same('même partie après le grand pouvoir');
+  ok('pouvoir marqué utilisé chez l’adversaire', await J(Q, s => window.jeu.game.used[s], turn));
+}
+// un téléphone recharge la page par erreur, puis reprend la partie
+for (const [p, n] of [[B, 'invité'], [A, 'hôte']]) {
+  p.once('dialog', d => void d.accept());
+  await p.reload(); await p.waitForSelector('#start:not([disabled])', { timeout: 60000 });
+  ok(`${n} : bouton « ${await p.textContent('#resume')} »`, await p.isVisible('#resume'));
+  await p.tap('#resume');
+  ok(`${n} : de retour dans la partie`, await settle()); await same(`${n} : même partie après la reprise`);
+}
+{ const turn = await J(A, () => window.jeu.game.side), P = turn ? B : A; await J(P, () => window.jeu.wholeTable()); await P.tap('#end');
+  ok('la liaison marche encore : fin du tour', await settle()); await same('même partie après tout cela'); }
 console.log('      tour', await J(A, () => window.jeu.game.turn), '· à', await J(A, () => window.jeu.game.side ? 'Morts' : 'Vivants'));
 if (out) await me.screenshot({ path: `${out}/duo4.png` });
 console.log('erreurs :', log.length ? log.join('\n') : 'aucune');
